@@ -1,0 +1,30 @@
+﻿# Build & NuGet (.NET / WPF)
+[Bb]in/
+[Oo]bj/
+*.user
+*.userosscache
+*.suo
+*.sln.docstates
+*.tmp
+*.cache
+.vs/
+
+# Python virtual env & cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Script nâng cấp / file tạm tại gốc
+upgrade_*.py
+*.zip
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
