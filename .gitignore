@@ -28,3 +28,6 @@ Thumbs.db
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
+
+# Bundled FFmpeg binaries (không đẩy lên GitHub)
+DubStudio.App/tools/ffmpeg/*.exe

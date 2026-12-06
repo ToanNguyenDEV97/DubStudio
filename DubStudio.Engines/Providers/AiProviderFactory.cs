@@ -23,6 +23,7 @@ public static class AiProviderFactory
                 config.OpenAiBaseUrl,
                 config.OpenAiApiKey,
                 config.OpenAiModel,
+                config.OpenAiFallbackModels,
                 config.SendKeyframesForContext,
                 config.MaxRetryCount);
         }
@@ -30,6 +31,7 @@ public static class AiProviderFactory
         return new GeminiContextTranslator(
             config.GeminiApiKey,
             config.GeminiModel,
+            config.GeminiFallbackModels,
             config.SendKeyframesForContext,
             config.MaxRetryCount);
     }

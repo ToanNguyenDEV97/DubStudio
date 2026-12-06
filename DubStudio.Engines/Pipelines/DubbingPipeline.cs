@@ -89,10 +89,10 @@ public class DubbingPipeline
     }
 
     public async Task TranslateAsync(
-        ProjectData project,
-        bool onlyMissing = false,
-        IProgress<string>? progress = null,
-        CancellationToken ct = default)
+    ProjectData project,
+    bool onlyMissing = false,
+    IProgress<string>? progress = null,
+    CancellationToken ct = default)
     {
         if (project.Segments.Count == 0)
             throw new InvalidOperationException("Chưa có phụ đề gốc. Hãy chạy bước Nhận dạng giọng nói trước.");
@@ -112,12 +112,33 @@ public class DubbingPipeline
             ? Directory.GetFiles(keyframesDir, "*.jpg").OrderBy(x => x).ToList()
             : new List<string>();
 
-        var map = await _translator.TranslateSegmentsAsync(
-            targets, keyframes, project.ContextNote, progress, ct);
+        var segById = targets.ToDictionary(s => s.Id);
+        int savedCount = 0;
 
+        var map = await _translator.TranslateSegmentsAsync(
+            targets,
+            keyframes,
+            project.ContextNote,
+            progress,
+            ct,
+            onBatchCompleted: batchMap =>
+            {
+                foreach (var kv in batchMap)
+                {
+                    if (segById.TryGetValue(kv.Key, out var seg))
+                    {
+                        seg.TranslatedText = kv.Value;
+                        seg.Status = "translated";
+                        savedCount++;
+                    }
+                }
+                _workspaceService.SaveProject(project);
+            });
+
+        // Đồng bộ lần cuối phòng trường hợp provider không kích hoạt callback
         foreach (var seg in targets)
         {
-            if (map.TryGetValue(seg.Id, out var translated))
+            if (map.TryGetValue(seg.Id, out var translated) && seg.TranslatedText != translated)
             {
                 seg.TranslatedText = translated;
                 seg.Status = "translated";
@@ -125,7 +146,7 @@ public class DubbingPipeline
         }
 
         _workspaceService.SaveProject(project);
-        progress?.Report($"Hoàn tất dịch {targets.Count} câu theo ngữ cảnh.");
+        progress?.Report($"Hoàn tất dịch & lưu {Math.Max(savedCount, map.Count)}/{targets.Count} câu.");
     }
 
     public async Task SynthesizeSingleSegmentAsync(

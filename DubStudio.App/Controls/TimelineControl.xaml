@@ -75,11 +75,11 @@
 
         <!-- VÙNG CUỘN NGANG CÁC TRACK + FILMSTRIP + WAVEFORM + PLAYHEAD -->
         <ScrollViewer x:Name="ScrollHost"
-                      Grid.Column="1"
-                      HorizontalScrollBarVisibility="Auto"
-                      VerticalScrollBarVisibility="Disabled"
-                      Background="#111114"
-                      SizeChanged="ScrollHost_SizeChanged">
+                Grid.Column="1"
+                HorizontalScrollBarVisibility="Hidden"
+                VerticalScrollBarVisibility="Disabled"
+                Background="#111114"
+                SizeChanged="ScrollHost_SizeChanged">
             <Grid x:Name="TracksHostGrid"
                   Background="Transparent"
                   Cursor="Hand"

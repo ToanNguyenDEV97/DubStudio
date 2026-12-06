@@ -10,12 +10,16 @@ public class GeminiContextTranslator : IContextTranslator
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
 
-    private readonly string _apiKey;
-    private readonly string _model;
+    private readonly List<string> _apiKeys;
+    private readonly List<string> _models;
+    private readonly HashSet<string> _disabledModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _sendKeyframes;
     private readonly int _maxRetryCount;
 
-    public string ProviderName => $"Gemini API ({_model})";
+    private int _activeKeyIndex;
+    private int _activeModelIndex;
+
+    public string ProviderName => $"Gemini API ({_models[_activeModelIndex]})";
 
     private const string SystemInstruction = """
         Bạn là biên dịch viên kịch bản lồng tiếng phim và video chuyên nghiệp sang tiếng Việt.
@@ -27,15 +31,36 @@ public class GeminiContextTranslator : IContextTranslator
         """;
 
     public GeminiContextTranslator(
-        string apiKey,
-        string model = "gemini-3.5-flash-lite",
+        string apiKeysRaw,
+        string primaryModel = "gemini-3.5-flash-lite",
+        string? fallbackModelsRaw = null,
         bool sendKeyframes = true,
         int maxRetryCount = 3)
     {
-        _apiKey = apiKey.Trim();
-        _model = NormalizeModelName(model);
+        _apiKeys = ParseEntries(apiKeysRaw);
+
+        var modelList = new List<string> { NormalizeModelName(primaryModel) };
+        foreach (var fb in ParseEntries(fallbackModelsRaw))
+        {
+            var clean = NormalizeModelName(fb);
+            if (!modelList.Contains(clean, StringComparer.OrdinalIgnoreCase))
+                modelList.Add(clean);
+        }
+        _models = modelList;
+
         _sendKeyframes = sendKeyframes;
         _maxRetryCount = Math.Clamp(maxRetryCount, 0, 5);
+    }
+
+    private static List<string> ParseEntries(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        return raw
+            .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static string NormalizeModelName(string? model)
@@ -51,15 +76,16 @@ public class GeminiContextTranslator : IContextTranslator
     }
 
     /// <summary>
-    /// Lấy danh sách các model Gemini hỗ trợ generateContent trực tiếp từ API Key.
+    /// Lấy danh sách model Gemini khả dụng (tự lấy key đầu tiên nếu ô cài đặt có nhiều key).
     /// </summary>
     public static async Task<List<string>> FetchAvailableModelsAsync(
-        string apiKey, CancellationToken ct = default)
+        string apiKeysRaw, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Vui lòng nhập Gemini API Key trước khi tải danh sách model.");
+        var firstKey = ParseEntries(apiKeysRaw).FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(firstKey))
+            throw new InvalidOperationException("Vui lòng nhập ít nhất 1 Gemini API Key trước khi tải danh sách model.");
 
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models?key={Uri.EscapeDataString(apiKey.Trim())}";
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models?key={Uri.EscapeDataString(firstKey)}";
         using var resp = await Http.GetAsync(url, ct);
         var respText = await resp.Content.ReadAsStringAsync(ct);
 
@@ -74,9 +100,7 @@ public class GeminiContextTranslator : IContextTranslator
             foreach (var item in arr.EnumerateArray())
             {
                 if (!item.TryGetProperty("name", out var nameProp)) continue;
-                var rawName = nameProp.GetString() ?? string.Empty;
-                var cleanName = NormalizeModelName(rawName);
-
+                var cleanName = NormalizeModelName(nameProp.GetString());
                 if (!cleanName.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
                     continue;
 
@@ -99,7 +123,6 @@ public class GeminiContextTranslator : IContextTranslator
             }
         }
 
-        // Ưu tiên nhóm flash/lite lên đầu cho dễ chọn
         return models
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(m => m.Contains("flash", StringComparison.OrdinalIgnoreCase))
@@ -112,10 +135,11 @@ public class GeminiContextTranslator : IContextTranslator
         IReadOnlyList<string> keyframePaths,
         string contextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null)
     {
-        if (string.IsNullOrWhiteSpace(_apiKey))
-            throw new InvalidOperationException("Chưa nhập Gemini API Key. Hãy mở nút Cài đặt AI để điền khóa.");
+        if (_apiKeys.Count == 0)
+            throw new InvalidOperationException("Chưa nhập Gemini API Key. Hãy mở Cài đặt AI để điền ít nhất 1 khóa.");
 
         var imageParts = new List<object>();
         if (_sendKeyframes)
@@ -139,12 +163,9 @@ public class GeminiContextTranslator : IContextTranslator
         const int overlap = 4;
         var resultMap = new Dictionary<int, string>();
         int totalBatches = (int)Math.Ceiling(segments.Count / (double)batchSize);
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{_model}:generateContent?key={Uri.EscapeDataString(_apiKey)}";
 
         for (int startIdx = 0, batchNo = 1; startIdx < segments.Count; startIdx += batchSize, batchNo++)
         {
-            progress?.Report($"Đang dịch ngữ cảnh lô {batchNo}/{totalBatches} bằng {_model}...");
-
             var batch = segments.Skip(startIdx).Take(batchSize).ToList();
             var prevContext = new List<object>();
 
@@ -213,7 +234,8 @@ public class GeminiContextTranslator : IContextTranslator
             };
 
             var serializedBody = JsonSerializer.Serialize(requestBody);
-            var respText = await PostWithRetryAsync(url, serializedBody, batchNo, totalBatches, progress, ct);
+            var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
+                serializedBody, batchNo, totalBatches, progress, ct);
 
             using var doc = JsonDocument.Parse(respText);
             var jsonOut = doc.RootElement
@@ -223,59 +245,167 @@ public class GeminiContextTranslator : IContextTranslator
                 .GetProperty("text")
                 .GetString();
 
-            if (string.IsNullOrWhiteSpace(jsonOut)) continue;
+            if (!string.IsNullOrWhiteSpace(jsonOut))
+            {
+                var parsed = JsonSerializer.Deserialize<BatchResponse>(jsonOut);
+                if (parsed?.Items != null && parsed.Items.Count > 0)
+                {
+                    var batchMap = new Dictionary<int, string>();
+                    foreach (var item in parsed.Items)
+                    {
+                        var cleanText = item.TranslatedText.Trim();
+                        resultMap[item.Id] = cleanText;
+                        batchMap[item.Id] = cleanText;
+                    }
 
-            var parsed = JsonSerializer.Deserialize<BatchResponse>(jsonOut);
-            if (parsed?.Items == null) continue;
+                    // Lưu cuốn chiếu ngay sau khi xong lô này
+                    onBatchCompleted?.Invoke(batchMap);
+                    progress?.Report($"Đã lưu lô {batchNo}/{totalBatches} ({usedModel}).");
+                }
+            }
 
-            foreach (var item in parsed.Items)
-                resultMap[item.Id] = item.TranslatedText.Trim();
-
-            // Nghỉ nhẹ giữa các lô để tránh chạm hạn mức RPM của gói Free
             if (batchNo < totalBatches)
-                await Task.Delay(1200, ct);
+                await Task.Delay(1000, ct);
         }
 
         return resultMap;
     }
 
-    private async Task<string> PostWithRetryAsync(
-        string url,
+    private async Task<(string ResponseBody, string UsedModel)> PostWithRotationAndFallbackAsync(
         string serializedBody,
         int batchNo,
         int totalBatches,
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        for (int attempt = 0; attempt <= _maxRetryCount; attempt++)
+        string lastError = "Không nhận được phản hồi từ Gemini API.";
+        int suggestedRetrySec = 0;
+
+        for (int round = 0; round <= _maxRetryCount; round++)
         {
-            using var content = new StringContent(serializedBody, Encoding.UTF8, "application/json");
-            using var resp = await Http.PostAsync(url, content, ct);
-            var respText = await resp.Content.ReadAsStringAsync(ct);
+            bool anyTransientFailure = false;
 
-            if (resp.IsSuccessStatusCode)
-                return respText;
-
-            int code = (int)resp.StatusCode;
-            bool isTransient = code == 429 || code == 503 || code == 500;
-
-            if (isTransient && attempt < _maxRetryCount)
+            for (int mOffset = 0; mOffset < _models.Count; mOffset++)
             {
-                int waitSec = (int)Math.Ceiling(resp.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0);
-                if (waitSec <= 0)
-                    waitSec = 6 * (1 << attempt); // 6s, 12s, 24s
+                int modelIdx = (_activeModelIndex + mOffset) % _models.Count;
+                string modelName = _models[modelIdx];
+                if (_disabledModels.Contains(modelName))
+                    continue;
 
-                waitSec = Math.Clamp(waitSec, 3, 45);
+                for (int kOffset = 0; kOffset < _apiKeys.Count; kOffset++)
+                {
+                    int keyIdx = (_activeKeyIndex + kOffset) % _apiKeys.Count;
+                    string apiKey = _apiKeys[keyIdx];
+
+                    progress?.Report(
+                        $"Đang dịch lô {batchNo}/{totalBatches} [{modelName} · Key {keyIdx + 1}/{_apiKeys.Count}]...");
+
+                    var url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelName}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+
+                    HttpResponseMessage resp;
+                    string respText;
+                    try
+                    {
+                        using var content = new StringContent(serializedBody, Encoding.UTF8, "application/json");
+                        resp = await Http.PostAsync(url, content, ct);
+                        respText = await resp.Content.ReadAsStringAsync(ct);
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        anyTransientFailure = true;
+                        lastError = $"Lỗi mạng khi gọi {modelName}: {ex.Message}";
+                        break; // Thử model kế tiếp
+                    }
+                    catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        anyTransientFailure = true;
+                        lastError = $"Hết thời gian chờ phản hồi từ {modelName}.";
+                        break;
+                    }
+
+                    using (resp)
+                    {
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            _activeModelIndex = modelIdx;
+                            _activeKeyIndex = keyIdx;
+                            return (respText, modelName);
+                        }
+
+                        int code = (int)resp.StatusCode;
+                        lastError = $"Gemini API ({modelName}, Key #{keyIdx + 1}) lỗi {code}:\n{respText}";
+
+                        var retryAfter = (int)Math.Ceiling(resp.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0);
+                        if (retryAfter > suggestedRetrySec) suggestedRetrySec = retryAfter;
+
+                        if (code == 404)
+                        {
+                            // Model không tồn tại -> khóa luôn model này và nhảy sang model dự phòng
+                            _disabledModels.Add(modelName);
+                            progress?.Report($"Model {modelName} không khả dụng (404), chuyển model dự phòng...");
+                            break;
+                        }
+
+                        if (code == 429)
+                        {
+                            anyTransientFailure = true;
+                            if (kOffset + 1 < _apiKeys.Count)
+                            {
+                                progress?.Report($"Key #{keyIdx + 1} chạm hạn mức (429), xoay sang Key #{((keyIdx + 1) % _apiKeys.Count) + 1}...");
+                                await Task.Delay(900, ct);
+                                continue;
+                            }
+                            // Hết key trên model hiện tại -> chuyển sang model dự phòng
+                            if (mOffset + 1 < _models.Count)
+                                progress?.Report($"Hết hạn mức trên {modelName} (429), chuyển sang model dự phòng...");
+                            break;
+                        }
+
+                        if (code == 401 || code == 403)
+                        {
+                            if (kOffset + 1 < _apiKeys.Count)
+                            {
+                                progress?.Report($"Key #{keyIdx + 1} lỗi xác thực ({code}), xoay sang key kế tiếp...");
+                                continue;
+                            }
+                            throw new InvalidOperationException(lastError);
+                        }
+
+                        if (code == 503 || code == 500 || code == 502 || code == 504)
+                        {
+                            anyTransientFailure = true;
+                            progress?.Report($"Model {modelName} đang quá tải ({code}), chuyển sang model dự phòng...");
+                            break;
+                        }
+
+                        // Các lỗi 400 / cú pháp khác -> báo ngay để tránh retry vô ích
+                        throw new InvalidOperationException(lastError);
+                    }
+                }
+            }
+
+            if (_disabledModels.Count >= _models.Count)
+                throw new InvalidOperationException($"Tất cả model Gemini đã cấu hình đều không khả dụng (404).\n\n{lastError}");
+
+            if (anyTransientFailure && round < _maxRetryCount)
+            {
+                int waitSec = suggestedRetrySec > 0
+                    ? Math.Clamp(suggestedRetrySec, 4, 45)
+                    : Math.Clamp(6 * (1 << round), 4, 45);
+                suggestedRetrySec = 0;
+
                 progress?.Report(
-                    $"Lô {batchNo}/{totalBatches} gặp giới hạn API ({code}), tự thử lại sau {waitSec}s (lần {attempt + 1}/{_maxRetryCount})...");
+                    $"Các key/model đang bận ở lô {batchNo}/{totalBatches}, tự thử lại vòng {round + 2}/{_maxRetryCount + 1} sau {waitSec}s...");
                 await Task.Delay(TimeSpan.FromSeconds(waitSec), ct);
                 continue;
             }
 
-            throw new InvalidOperationException($"Gemini API lỗi ({code}):\n{respText}");
+            break;
         }
 
-        throw new InvalidOperationException("Gemini API thất bại sau khi đã thử lại tối đa.");
+        throw new InvalidOperationException(
+            $"Dịch lô {batchNo}/{totalBatches} thất bại sau khi đã xoay toàn bộ API Key và model dự phòng. " +
+            $"Các lô trước đó đã được tự động lưu, bạn có thể bấm 'Dịch thiếu' để chạy tiếp.\n\nChi tiết:\n{lastError}");
     }
 
     private class BatchResponse

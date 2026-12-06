@@ -27,12 +27,14 @@ public interface IAudioTranscriber
 public interface IContextTranslator
 {
     string ProviderName { get; }
+
     Task<Dictionary<int, string>> TranslateSegmentsAsync(
         IReadOnlyList<SegmentItem> segments,
         IReadOnlyList<string> keyframePaths,
         string contextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null);
 }
 
 /// <summary>

@@ -14,14 +14,15 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         Config = currentConfig;
 
-        // Nạp cấu hình Dịch thuật
         CmbTranslatorProvider.SelectedIndex = Config.TranslatorProviderType == "OpenAiCompatible" ? 1 : 0;
         TxtGeminiKey.Text = Config.GeminiApiKey;
         TxtGeminiModel.Text = string.IsNullOrWhiteSpace(Config.GeminiModel) ? "gemini-3.5-flash-lite" : Config.GeminiModel;
+        TxtGeminiFallbackModels.Text = Config.GeminiFallbackModels;
 
         TxtOpenAiBaseUrl.Text = Config.OpenAiBaseUrl;
         TxtOpenAiKey.Text = Config.OpenAiApiKey;
         TxtOpenAiModel.Text = Config.OpenAiModel;
+        TxtOpenAiFallbackModels.Text = Config.OpenAiFallbackModels;
 
         ChkSendKeyframes.IsChecked = Config.SendKeyframesForContext;
         CmbMaxRetry.SelectedIndex = Config.MaxRetryCount switch
@@ -33,7 +34,6 @@ public partial class SettingsWindow : Window
             _ => 3
         };
 
-        // Nạp cấu hình Whisper, TTS, FFmpeg
         CmbWhisperModel.SelectedIndex = Config.WhisperModel.ToLowerInvariant() switch
         {
             "base" => 0,
@@ -64,11 +64,11 @@ public partial class SettingsWindow : Window
         UpdateTranslatorPanels();
     }
 
-    // Nút điền nhanh các nhà cung cấp OpenAI-Compatible phổ biến
     private void BtnPresetDeepSeek_Click(object sender, RoutedEventArgs e)
     {
         TxtOpenAiBaseUrl.Text = "https://api.deepseek.com/v1";
         TxtOpenAiModel.Text = "deepseek-chat";
+        TxtOpenAiFallbackModels.Text = string.Empty;
         ChkSendKeyframes.IsChecked = false;
     }
 
@@ -76,6 +76,7 @@ public partial class SettingsWindow : Window
     {
         TxtOpenAiBaseUrl.Text = "https://api.groq.com/openai/v1";
         TxtOpenAiModel.Text = "llama-3.3-70b-versatile";
+        TxtOpenAiFallbackModels.Text = "llama-3.1-8b-instant";
         ChkSendKeyframes.IsChecked = false;
     }
 
@@ -83,6 +84,7 @@ public partial class SettingsWindow : Window
     {
         TxtOpenAiBaseUrl.Text = "https://openrouter.ai/api/v1";
         TxtOpenAiModel.Text = "google/gemini-2.5-flash";
+        TxtOpenAiFallbackModels.Text = "deepseek/deepseek-chat";
         ChkSendKeyframes.IsChecked = true;
     }
 
@@ -91,10 +93,10 @@ public partial class SettingsWindow : Window
         TxtOpenAiBaseUrl.Text = "http://127.0.0.1:11434/v1";
         TxtOpenAiKey.Text = string.Empty;
         TxtOpenAiModel.Text = "qwen2.5:7b";
+        TxtOpenAiFallbackModels.Text = string.Empty;
         ChkSendKeyframes.IsChecked = false;
     }
 
-    // Tự tải danh sách Model sống từ API
     private async void BtnFetchGeminiModels_Click(object sender, RoutedEventArgs e)
     {
         BtnFetchGeminiModels.IsEnabled = false;
@@ -113,7 +115,18 @@ public partial class SettingsWindow : Window
 
             var currentIdx = models.FindIndex(m => string.Equals(m, TxtGeminiModel.Text.Trim(), StringComparison.OrdinalIgnoreCase));
             CmbGeminiFetched.SelectedIndex = currentIdx >= 0 ? currentIdx : 0;
-            TxtFetchStatus.Text = $"Tìm thấy {models.Count} model Gemini đang hoạt động. Chọn từ danh sách thả xuống ở trên.";
+
+            // Tự gợi ý tối đa 2 model dự phòng khác model chính nếu ô dự phòng đang trống
+            if (string.IsNullOrWhiteSpace(TxtGeminiFallbackModels.Text) && models.Count > 1)
+            {
+                var primary = TxtGeminiModel.Text.Trim();
+                var fallbacks = models
+                    .Where(m => !string.Equals(m, primary, StringComparison.OrdinalIgnoreCase))
+                    .Take(2);
+                TxtGeminiFallbackModels.Text = string.Join(", ", fallbacks);
+            }
+
+            TxtFetchStatus.Text = $"Tìm thấy {models.Count} model Gemini đang hoạt động.";
         }
         catch (Exception ex)
         {
@@ -150,7 +163,7 @@ public partial class SettingsWindow : Window
 
             var currentIdx = models.FindIndex(m => string.Equals(m, TxtOpenAiModel.Text.Trim(), StringComparison.OrdinalIgnoreCase));
             CmbOpenAiFetched.SelectedIndex = currentIdx >= 0 ? currentIdx : 0;
-            TxtFetchStatus.Text = $"Tìm thấy {models.Count} model khả dụng. Chọn từ danh sách thả xuống ở trên.";
+            TxtFetchStatus.Text = $"Tìm thấy {models.Count} model khả dụng.";
         }
         catch (Exception ex)
         {
@@ -174,10 +187,12 @@ public partial class SettingsWindow : Window
         Config.TranslatorProviderType = (CmbTranslatorProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
         Config.GeminiApiKey = TxtGeminiKey.Text.Trim();
         Config.GeminiModel = string.IsNullOrWhiteSpace(TxtGeminiModel.Text) ? "gemini-3.5-flash-lite" : TxtGeminiModel.Text.Trim();
+        Config.GeminiFallbackModels = TxtGeminiFallbackModels.Text.Trim();
 
         Config.OpenAiBaseUrl = string.IsNullOrWhiteSpace(TxtOpenAiBaseUrl.Text) ? "https://api.openai.com/v1" : TxtOpenAiBaseUrl.Text.Trim();
         Config.OpenAiApiKey = TxtOpenAiKey.Text.Trim();
         Config.OpenAiModel = string.IsNullOrWhiteSpace(TxtOpenAiModel.Text) ? "gpt-4o-mini" : TxtOpenAiModel.Text.Trim();
+        Config.OpenAiFallbackModels = TxtOpenAiFallbackModels.Text.Trim();
 
         Config.SendKeyframesForContext = ChkSendKeyframes.IsChecked == true;
         var retryStr = (CmbMaxRetry.SelectedItem as ComboBoxItem)?.Content?.ToString();

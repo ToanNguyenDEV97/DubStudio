@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Cài đặt AI &amp; Hệ thống"
-        Width="580" Height="620"
+        Width="600" Height="680"
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResizeWithGrip"
         Background="#141417" Foreground="#F4F4F5">
@@ -12,9 +12,8 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="0" Padding="0,0,6,0" VerticalScrollBarVisibility="Hidden">
+        <ScrollViewer Grid.Row="0" Padding="0,0,4,0" VerticalScrollBarVisibility="Hidden">
             <StackPanel>
-                <!-- PHẦN 1: DỊCH THUẬT NGỮ CẢNH (LLM) -->
                 <TextBlock FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10" Text="1. DỊCH THUẬT NGỮ CẢNH (LLM)"/>
 
                 <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Nhà cung cấp dịch thuật:"/>
@@ -26,10 +25,15 @@
                 <!-- Khối cấu hình GEMINI -->
                 <Border Background="#1B1B20" BorderBrush="#282832" BorderThickness="1" CornerRadius="8" Margin="0,0,0,10" Padding="12" x:Name="PanelGemini">
                     <StackPanel>
-                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Gemini API Key"/>
-                        <TextBox Margin="0,0,0,10" x:Name="TxtGeminiKey"/>
+                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Danh sách Gemini API Key (mỗi dòng 1 key để tự xoay vòng khi 429)"/>
+                        <TextBox x:Name="TxtGeminiKey"
+                                 Height="64"
+                                 AcceptsReturn="True"
+                                 TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Hidden"
+                                 Margin="0,0,0,10"/>
 
-                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Gemini Model"/>
+                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Gemini Model chính"/>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -40,7 +44,10 @@
                             <Button Click="BtnFetchGeminiModels_Click" Content="↻ Quét model" Grid.Column="2" x:Name="BtnFetchGeminiModels"/>
                         </Grid>
 
-                        <ComboBox Margin="0,4,0,0" SelectionChanged="CmbGeminiFetched_SelectionChanged" Visibility="Collapsed" x:Name="CmbGeminiFetched"/>
+                        <ComboBox Margin="0,2,0,8" SelectionChanged="CmbGeminiFetched_SelectionChanged" Visibility="Collapsed" x:Name="CmbGeminiFetched"/>
+
+                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,4,0,4" Text="Model dự phòng khi gặp 503/404 (cách nhau bằng dấu phẩy)"/>
+                        <TextBox x:Name="TxtGeminiFallbackModels" ToolTip="Ví dụ: gemini-2.5-flash-lite, gemini-2.0-flash"/>
                     </StackPanel>
                 </Border>
 
@@ -58,10 +65,15 @@
                         </DockPanel>
                         <TextBox Margin="0,0,0,10" x:Name="TxtOpenAiBaseUrl"/>
 
-                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="API Key (để trống nếu dùng Ollama cục bộ)"/>
-                        <TextBox Margin="0,0,0,10" x:Name="TxtOpenAiKey"/>
+                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Danh sách API Key (mỗi dòng 1 key; để trống nếu dùng Ollama)"/>
+                        <TextBox x:Name="TxtOpenAiKey"
+                                 Height="60"
+                                 AcceptsReturn="True"
+                                 TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Hidden"
+                                 Margin="0,0,0,10"/>
 
-                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Tên Model"/>
+                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" Text="Model chính"/>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -72,20 +84,23 @@
                             <Button Click="BtnFetchOpenAiModels_Click" Content="↻ Quét model" Grid.Column="2" x:Name="BtnFetchOpenAiModels"/>
                         </Grid>
 
-                        <ComboBox Margin="0,4,0,0" SelectionChanged="CmbOpenAiFetched_SelectionChanged" Visibility="Collapsed" x:Name="CmbOpenAiFetched"/>
+                        <ComboBox Margin="0,2,0,8" SelectionChanged="CmbOpenAiFetched_SelectionChanged" Visibility="Collapsed" x:Name="CmbOpenAiFetched"/>
+
+                        <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,4,0,4" Text="Model dự phòng khi gặp 503/404 (cách nhau bằng dấu phẩy)"/>
+                        <TextBox x:Name="TxtOpenAiFallbackModels"/>
                     </StackPanel>
                 </Border>
 
-                <!-- Tùy chọn chung cho Dịch thuật -->
+                <!-- Tùy chọn chung -->
                 <Grid Margin="0,0,0,14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="12"/>
-                        <ColumnDefinition Width="155"/>
+                        <ColumnDefinition Width="160"/>
                     </Grid.ColumnDefinitions>
                     <CheckBox Content="Gửi 5 khung hình video để AI hiểu ngữ cảnh" Grid.Column="0" VerticalAlignment="Center" x:Name="ChkSendKeyframes"/>
                     <StackPanel Grid.Column="2" HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock FontSize="11.5" Foreground="#A1A1AA" Margin="0,0,6,0" Text="Thử lại (429):" VerticalAlignment="Center"/>
+                        <TextBlock FontSize="11.5" Foreground="#A1A1AA" Margin="0,0,6,0" Text="Vòng lặp lại:" VerticalAlignment="Center"/>
                         <ComboBox Width="62" x:Name="CmbMaxRetry">
                             <ComboBoxItem Content="0"/>
                             <ComboBoxItem Content="1"/>
@@ -96,7 +111,6 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- PHẦN 2: NHẬN DẠNG GIỌNG NÓI & TẠO GIỌNG (ASR / TTS) -->
                 <TextBlock FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,2,0,10" Text="2. NHẬN DẠNG (WHISPER) &amp; GIỌNG ĐỌC (TTS)"/>
 
                 <Grid Margin="0,0,0,10">
@@ -138,7 +152,6 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- PHẦN 3: CÔNG CỤ MEDIA -->
                 <TextBlock FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,2,0,10" Text="3. CÔNG CỤ XỬ LÝ VIDEO (FFMPEG)"/>
 
                 <Grid Margin="0,0,0,8">

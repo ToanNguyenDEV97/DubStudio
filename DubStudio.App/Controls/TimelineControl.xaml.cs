@@ -97,8 +97,7 @@ public partial class TimelineControl : UserControl
 
     private double ComputeCanvasWidth()
     {
-        var viewportW = ScrollHost.ActualWidth > 0 ? ScrollHost.ActualWidth : 900;
-        return Math.Max(viewportW, TotalDuration * _pixelsPerSecond + 120);
+        return ScrollHost.ActualWidth > 0 ? ScrollHost.ActualWidth : 900;
     }
 
     public void RedrawAll()

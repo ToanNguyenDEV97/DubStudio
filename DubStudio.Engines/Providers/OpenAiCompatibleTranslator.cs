@@ -12,12 +12,16 @@ public class OpenAiCompatibleTranslator : IContextTranslator
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
 
     private readonly string _baseUrl;
-    private readonly string _apiKey;
-    private readonly string _model;
+    private readonly List<string> _apiKeys;
+    private readonly List<string> _models;
+    private readonly HashSet<string> _disabledModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _sendKeyframes;
     private readonly int _maxRetryCount;
 
-    public string ProviderName => $"OpenAI-Compatible ({_model})";
+    private int _activeKeyIndex;
+    private int _activeModelIndex;
+
+    public string ProviderName => $"OpenAI-Compatible ({_models[_activeModelIndex]})";
 
     private const string SystemInstruction = """
         Bạn là biên dịch viên kịch bản lồng tiếng phim và video chuyên nghiệp sang tiếng Việt.
@@ -31,16 +35,40 @@ public class OpenAiCompatibleTranslator : IContextTranslator
 
     public OpenAiCompatibleTranslator(
         string baseUrl,
-        string apiKey,
-        string model = "gpt-4o-mini",
+        string apiKeysRaw,
+        string primaryModel = "gpt-4o-mini",
+        string? fallbackModelsRaw = null,
         bool sendKeyframes = false,
         int maxRetryCount = 3)
     {
         _baseUrl = NormalizeBaseUrl(baseUrl);
-        _apiKey = apiKey.Trim();
-        _model = string.IsNullOrWhiteSpace(model) ? "gpt-4o-mini" : model.Trim();
+
+        var parsedKeys = ParseEntries(apiKeysRaw);
+        // Cho phép để trống key khi chạy Ollama / LM Studio cục bộ
+        _apiKeys = parsedKeys.Count > 0 ? parsedKeys : new List<string> { string.Empty };
+
+        var firstModel = string.IsNullOrWhiteSpace(primaryModel) ? "gpt-4o-mini" : primaryModel.Trim();
+        var modelList = new List<string> { firstModel };
+        foreach (var fb in ParseEntries(fallbackModelsRaw))
+        {
+            if (!modelList.Contains(fb, StringComparer.OrdinalIgnoreCase))
+                modelList.Add(fb);
+        }
+        _models = modelList;
+
         _sendKeyframes = sendKeyframes;
         _maxRetryCount = Math.Clamp(maxRetryCount, 0, 5);
+    }
+
+    private static List<string> ParseEntries(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        return raw
+            .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static string NormalizeBaseUrl(string? url)
@@ -50,16 +78,14 @@ public class OpenAiCompatibleTranslator : IContextTranslator
         return url.Trim().TrimEnd('/');
     }
 
-    /// <summary>
-    /// Lấy danh sách model từ mọi endpoint chuẩn OpenAI (/models).
-    /// </summary>
     public static async Task<List<string>> FetchAvailableModelsAsync(
-        string baseUrl, string apiKey, CancellationToken ct = default)
+        string baseUrl, string apiKeysRaw, CancellationToken ct = default)
     {
+        var firstKey = ParseEntries(apiKeysRaw).FirstOrDefault();
         var url = $"{NormalizeBaseUrl(baseUrl)}/models";
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        if (!string.IsNullOrWhiteSpace(apiKey))
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+        if (!string.IsNullOrWhiteSpace(firstKey))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", firstKey);
 
         using var resp = await Http.SendAsync(req, ct);
         var respText = await resp.Content.ReadAsStringAsync(ct);
@@ -94,7 +120,8 @@ public class OpenAiCompatibleTranslator : IContextTranslator
         IReadOnlyList<string> keyframePaths,
         string contextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null)
     {
         var imageParts = new List<object>();
         if (_sendKeyframes)
@@ -119,8 +146,6 @@ public class OpenAiCompatibleTranslator : IContextTranslator
 
         for (int startIdx = 0, batchNo = 1; startIdx < segments.Count; startIdx += batchSize, batchNo++)
         {
-            progress?.Report($"Đang dịch lô {batchNo}/{totalBatches} bằng {_model}...");
-
             var batch = segments.Skip(startIdx).Take(batchSize).ToList();
             var prevContext = new List<object>();
 
@@ -153,34 +178,12 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 $"Danh sách các câu cần dịch sang tiếng Việt:\n" +
                 $"{JsonSerializer.Serialize(payload)}";
 
-            object userContent;
-            if (imageParts.Count > 0)
-            {
-                var contentParts = new List<object>(imageParts)
-                {
-                    new { type = "text", text = promptText }
-                };
-                userContent = contentParts;
-            }
-            else
-            {
-                userContent = promptText;
-            }
+            object userContent = imageParts.Count > 0
+                ? new List<object>(imageParts) { new { type = "text", text = promptText } }
+                : promptText;
 
-            var requestBody = new
-            {
-                model = _model,
-                temperature = 0.3,
-                response_format = new { type = "json_object" },
-                messages = new object[]
-                {
-                    new { role = "system", content = SystemInstruction },
-                    new { role = "user", content = userContent }
-                }
-            };
-
-            var serialized = JsonSerializer.Serialize(requestBody);
-            var respText = await PostWithRetryAsync(endpoint, serialized, batchNo, totalBatches, progress, ct);
+            var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
+                endpoint, userContent, batchNo, totalBatches, progress, ct);
 
             using var doc = JsonDocument.Parse(respText);
             var rawContent = doc.RootElement
@@ -190,13 +193,23 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 .GetString();
 
             var cleanJson = ExtractJsonObject(rawContent);
-            if (string.IsNullOrWhiteSpace(cleanJson)) continue;
+            if (!string.IsNullOrWhiteSpace(cleanJson))
+            {
+                var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson);
+                if (parsed?.Items != null && parsed.Items.Count > 0)
+                {
+                    var batchMap = new Dictionary<int, string>();
+                    foreach (var item in parsed.Items)
+                    {
+                        var cleanText = item.TranslatedText.Trim();
+                        resultMap[item.Id] = cleanText;
+                        batchMap[item.Id] = cleanText;
+                    }
 
-            var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson);
-            if (parsed?.Items == null) continue;
-
-            foreach (var item in parsed.Items)
-                resultMap[item.Id] = item.TranslatedText.Trim();
+                    onBatchCompleted?.Invoke(batchMap);
+                    progress?.Report($"Đã lưu lô {batchNo}/{totalBatches} ({usedModel}).");
+                }
+            }
 
             if (batchNo < totalBatches)
                 await Task.Delay(800, ct);
@@ -205,55 +218,160 @@ public class OpenAiCompatibleTranslator : IContextTranslator
         return resultMap;
     }
 
-    private async Task<string> PostWithRetryAsync(
+    private async Task<(string ResponseBody, string UsedModel)> PostWithRotationAndFallbackAsync(
         string endpoint,
-        string serializedBody,
+        object userContent,
         int batchNo,
         int totalBatches,
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        for (int attempt = 0; attempt <= _maxRetryCount; attempt++)
+        string lastError = "Không nhận được phản hồi từ OpenAI-Compatible API.";
+        int suggestedRetrySec = 0;
+
+        for (int round = 0; round <= _maxRetryCount; round++)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            bool anyTransientFailure = false;
+
+            for (int mOffset = 0; mOffset < _models.Count; mOffset++)
             {
-                Content = new StringContent(serializedBody, Encoding.UTF8, "application/json")
-            };
-            if (!string.IsNullOrWhiteSpace(_apiKey))
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+                int modelIdx = (_activeModelIndex + mOffset) % _models.Count;
+                string modelName = _models[modelIdx];
+                if (_disabledModels.Contains(modelName))
+                    continue;
 
-            using var resp = await Http.SendAsync(req, ct);
-            var respText = await resp.Content.ReadAsStringAsync(ct);
+                var requestBody = new
+                {
+                    model = modelName,
+                    temperature = 0.3,
+                    response_format = new { type = "json_object" },
+                    messages = new object[]
+                    {
+                        new { role = "system", content = SystemInstruction },
+                        new { role = "user", content = userContent }
+                    }
+                };
+                var serialized = JsonSerializer.Serialize(requestBody);
 
-            if (resp.IsSuccessStatusCode)
-                return respText;
+                for (int kOffset = 0; kOffset < _apiKeys.Count; kOffset++)
+                {
+                    int keyIdx = (_activeKeyIndex + kOffset) % _apiKeys.Count;
+                    string apiKey = _apiKeys[keyIdx];
 
-            int code = (int)resp.StatusCode;
-            bool isTransient = code == 429 || code == 503 || code == 500;
+                    progress?.Report(
+                        $"Đang dịch lô {batchNo}/{totalBatches} [{modelName} · Key {keyIdx + 1}/{_apiKeys.Count}]...");
 
-            if (isTransient && attempt < _maxRetryCount)
+                    HttpResponseMessage resp;
+                    string respText;
+                    try
+                    {
+                        using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
+                        {
+                            Content = new StringContent(serialized, Encoding.UTF8, "application/json")
+                        };
+                        if (!string.IsNullOrWhiteSpace(apiKey))
+                            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+                        resp = await Http.SendAsync(req, ct);
+                        respText = await resp.Content.ReadAsStringAsync(ct);
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        anyTransientFailure = true;
+                        lastError = $"Lỗi mạng khi gọi {modelName}: {ex.Message}";
+                        break;
+                    }
+                    catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        anyTransientFailure = true;
+                        lastError = $"Hết thời gian chờ phản hồi từ {modelName}.";
+                        break;
+                    }
+
+                    using (resp)
+                    {
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            _activeModelIndex = modelIdx;
+                            _activeKeyIndex = keyIdx;
+                            return (respText, modelName);
+                        }
+
+                        int code = (int)resp.StatusCode;
+                        lastError = $"API ({modelName}, Key #{keyIdx + 1}) lỗi {code}:\n{respText}";
+
+                        var retryAfter = (int)Math.Ceiling(resp.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0);
+                        if (retryAfter > suggestedRetrySec) suggestedRetrySec = retryAfter;
+
+                        if (code == 404)
+                        {
+                            _disabledModels.Add(modelName);
+                            progress?.Report($"Model {modelName} không tồn tại (404), chuyển model dự phòng...");
+                            break;
+                        }
+
+                        if (code == 429)
+                        {
+                            anyTransientFailure = true;
+                            if (kOffset + 1 < _apiKeys.Count)
+                            {
+                                progress?.Report($"Key #{keyIdx + 1} chạm hạn mức (429), xoay sang key kế tiếp...");
+                                await Task.Delay(900, ct);
+                                continue;
+                            }
+                            break;
+                        }
+
+                        if (code == 401 || code == 403)
+                        {
+                            if (kOffset + 1 < _apiKeys.Count)
+                            {
+                                progress?.Report($"Key #{keyIdx + 1} lỗi xác thực ({code}), xoay sang key kế tiếp...");
+                                continue;
+                            }
+                            throw new InvalidOperationException(lastError);
+                        }
+
+                        if (code == 503 || code == 500 || code == 502 || code == 504)
+                        {
+                            anyTransientFailure = true;
+                            progress?.Report($"Model {modelName} đang quá tải ({code}), chuyển model dự phòng...");
+                            break;
+                        }
+
+                        if (code == 400 && _sendKeyframes)
+                        {
+                            throw new InvalidOperationException(
+                                $"API lỗi (400). Nếu model '{modelName}' không hỗ trợ ảnh, hãy bỏ tích 'Gửi 5 khung hình' trong Cài đặt AI.\n\nChi tiết:\n{respText}");
+                        }
+
+                        throw new InvalidOperationException(lastError);
+                    }
+                }
+            }
+
+            if (_disabledModels.Count >= _models.Count)
+                throw new InvalidOperationException($"Tất cả model đã cấu hình đều không khả dụng (404).\n\n{lastError}");
+
+            if (anyTransientFailure && round < _maxRetryCount)
             {
-                int waitSec = (int)Math.Ceiling(resp.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0);
-                if (waitSec <= 0)
-                    waitSec = 6 * (1 << attempt);
+                int waitSec = suggestedRetrySec > 0
+                    ? Math.Clamp(suggestedRetrySec, 4, 45)
+                    : Math.Clamp(6 * (1 << round), 4, 45);
+                suggestedRetrySec = 0;
 
-                waitSec = Math.Clamp(waitSec, 3, 45);
                 progress?.Report(
-                    $"Lô {batchNo}/{totalBatches} gặp giới hạn API ({code}), tự thử lại sau {waitSec}s (lần {attempt + 1}/{_maxRetryCount})...");
+                    $"Các key/model đang bận ở lô {batchNo}/{totalBatches}, tự thử lại vòng {round + 2}/{_maxRetryCount + 1} sau {waitSec}s...");
                 await Task.Delay(TimeSpan.FromSeconds(waitSec), ct);
                 continue;
             }
 
-            if (code == 400 && _sendKeyframes)
-            {
-                throw new InvalidOperationException(
-                    $"API lỗi (400). Nếu model '{_model}' không hỗ trợ ảnh, hãy bỏ tích 'Gửi khung hình' trong Cài đặt AI.\n\nChi tiết:\n{respText}");
-            }
-
-            throw new InvalidOperationException($"OpenAI-Compatible API lỗi ({code}):\n{respText}");
+            break;
         }
 
-        throw new InvalidOperationException("API dịch thuật thất bại sau khi đã thử lại tối đa.");
+        throw new InvalidOperationException(
+            $"Dịch lô {batchNo}/{totalBatches} thất bại sau khi đã thử toàn bộ key và model dự phòng. " +
+            $"Các lô trước đó đã được lưu tự động, bấm 'Dịch thiếu' để tiếp tục.\n\nChi tiết:\n{lastError}");
     }
 
     private static string ExtractJsonObject(string? raw)

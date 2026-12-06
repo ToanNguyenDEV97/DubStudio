@@ -9,17 +9,19 @@ public class AppConfig
     /// <summary>Bật để gửi 5 khung hình video giúp AI nhận diện bối cảnh &amp; giới tính nhân vật.</summary>
     public bool SendKeyframesForContext { get; set; } = true;
 
-    /// <summary>Số lần tự động thử lại khi dính giới hạn tốc độ API (HTTP 429 / 503).</summary>
+    /// <summary>Số vòng tự động thử lại khi toàn bộ key/model cùng gặp lỗi tạm thời (429 / 503).</summary>
     public int MaxRetryCount { get; set; } = 3;
 
-    // Gemini API
+    // Gemini API (hỗ trợ nhiều API Key, mỗi dòng 1 key)
     public string GeminiApiKey { get; set; } = string.Empty;
     public string GeminiModel { get; set; } = "gemini-3.5-flash-lite";
+    public string GeminiFallbackModels { get; set; } = "gemini-2.5-flash-lite, gemini-2.0-flash";
 
-    // OpenAI-Compatible API (OpenAI, DeepSeek, Groq, OpenRouter, Ollama Local...)
+    // OpenAI-Compatible API (hỗ trợ nhiều API Key, mỗi dòng 1 key)
     public string OpenAiBaseUrl { get; set; } = "https://api.openai.com/v1";
     public string OpenAiApiKey { get; set; } = string.Empty;
     public string OpenAiModel { get; set; } = "gpt-4o-mini";
+    public string OpenAiFallbackModels { get; set; } = string.Empty;
 
     // --- Cấu hình Nhận dạng giọng nói (ASR) ---
     /// <summary>Base | Small | Medium</summary>

@@ -18,8 +18,37 @@ public class FfmpegService
 
     public FfmpegService(string ffmpegPath = "ffmpeg", string ffprobePath = "ffprobe")
     {
-        _ffmpegPath = string.IsNullOrWhiteSpace(ffmpegPath) ? "ffmpeg" : ffmpegPath;
-        _ffprobePath = string.IsNullOrWhiteSpace(ffprobePath) ? "ffprobe" : ffprobePath;
+        _ffmpegPath = ResolveExecutable(ffmpegPath, "ffmpeg");
+        _ffprobePath = ResolveExecutable(ffprobePath, "ffprobe");
+    }
+
+    private static string ResolveExecutable(string configuredPath, string toolName)
+    {
+        var exeName = $"{toolName}.exe";
+
+        // 1. Ưu tiên đường dẫn người dùng tự trỏ (nếu file thực sự tồn tại)
+        if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath.Trim()))
+            return configuredPath.Trim();
+
+        // 2. Tự động tìm bộ FFmpeg đóng gói kèm app (tools\ffmpeg\) hoặc trong AppData
+        var searchPaths = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", exeName),
+            Path.Combine(AppContext.BaseDirectory, "ffmpeg", exeName),
+            Path.Combine(AppContext.BaseDirectory, exeName),
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DubStudio", "ffmpeg", "bin", exeName)
+        };
+
+        foreach (var candidate in searchPaths)
+        {
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        // 3. Cuối cùng mới tìm theo PATH hệ thống
+        return string.IsNullOrWhiteSpace(configuredPath) ? toolName : configuredPath.Trim();
     }
 
     private static string Inv(double val, string fmt = "0.000") =>
