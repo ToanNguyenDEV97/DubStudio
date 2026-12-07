@@ -1,63 +1,52 @@
-using System.Net.Http.Headers;
-using System.Text;
-using System.Text.Json;
 using DubStudio.Core.Interfaces;
+using DubStudio.Core.Models;
 
 namespace DubStudio.Engines.Providers;
 
 /// <summary>
-/// Cổng mở kết nối tới các server AI TTS chạy cục bộ chuẩn OpenAI (/v1/audio/speech)
-/// như Fish Speech, F5-TTS, VieNeu-TTS, Kokoro-FastAPI...
+/// Cổng mở kết nối tới các server AI TTS chạy cục bộ
+/// (OpenAI-Compatible, Fish Speech, VieNeu-TTS / Gradio, F5-TTS...).
 /// </summary>
 public class LocalHttpTtsProvider : ITtsProvider
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(120) };
-    private readonly string _endpointUrl;
-    private readonly string _apiKey;
+    private readonly AppConfig _config;
 
-    public string ProviderName => $"Local AI TTS ({_endpointUrl})";
+    public string ProviderName => $"Local AI TTS ({_config.LocalTtsProtocol} · {_config.LocalTtsEndpoint})";
 
-    public LocalHttpTtsProvider(string endpointUrl, string apiKey = "")
+    public LocalHttpTtsProvider(AppConfig config)
     {
-        _endpointUrl = endpointUrl;
-        _apiKey = apiKey;
+        _config = config;
     }
 
-    public IReadOnlyList<VoiceOption> GetAvailableVoices() => new List<VoiceOption>
-    {
-        new("default", "Giọng mặc định (Local Server)", "Neutral"),
-        new("male_01", "Giọng Nam 01 (Custom)", "Male"),
-        new("female_01", "Giọng Nữ 01 (Custom)", "Female")
-    };
-
-    public async Task SynthesizeToFileAsync(
-        string text, string voiceId, string outputAudioPath, CancellationToken ct = default)
-    {
-        var payload = new
+    public LocalHttpTtsProvider(string endpoint, string? apiKey = null)
+        : this(new AppConfig
         {
-            model = "tts-1",
-            input = text,
-            voice = voiceId,
-            response_format = "wav"
+            LocalTtsEndpoint = endpoint,
+            LocalTtsApiKey = apiKey ?? string.Empty
+        })
+    {
+    }
+
+    public IReadOnlyList<VoiceOption> GetAvailableVoices()
+    {
+        var voices = new List<VoiceOption>
+        {
+            new("default", "Giọng mặc định (Local Server)", "Neutral"),
+            new("male_01", "Giọng Nam 01 (Custom)", "Male"),
+            new("female_01", "Giọng Nữ 01 (Custom)", "Female")
         };
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, _endpointUrl)
+        var configuredVoice = _config.LocalTtsVoice?.Trim();
+        if (!string.IsNullOrWhiteSpace(configuredVoice) &&
+            !voices.Any(v => string.Equals(v.Id, configuredVoice, StringComparison.OrdinalIgnoreCase)))
         {
-            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-        };
-
-        if (!string.IsNullOrWhiteSpace(_apiKey))
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
-
-        using var resp = await Http.SendAsync(req, ct);
-        if (!resp.IsSuccessStatusCode)
-        {
-            var err = await resp.Content.ReadAsStringAsync(ct);
-            throw new InvalidOperationException($"Local TTS Server lỗi ({(int)resp.StatusCode}):\n{err}");
+            voices.Insert(0, new VoiceOption(configuredVoice, $"{configuredVoice} (Đang cấu hình)", "Neutral"));
         }
 
-        await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-        await using var file = File.Create(outputAudioPath);
-        await stream.CopyToAsync(file, ct);
+        return voices;
     }
+
+    public Task SynthesizeToFileAsync(
+        string text, string voiceId, string outputPath, CancellationToken ct = default)
+        => LocalTtsClient.SynthesizeToFileAsync(_config, text, voiceId, outputPath, ct);
 }

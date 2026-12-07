@@ -8,12 +8,10 @@ namespace DubStudio.Engines.Providers;
 
 public static class AiProviderFactory
 {
-    public static ITtsProvider CreateTtsProvider(AppConfig config)
-    {
-        return config.TtsProviderType == "LocalHttp"
-            ? new LocalHttpTtsProvider(config.LocalTtsEndpoint, config.LocalTtsApiKey)
-            : new EdgeNativeTtsProvider();
-    }
+    public static ITtsProvider CreateTtsProvider(AppConfig config) =>
+    config.TtsProviderType == "LocalHttp"
+        ? new LocalHttpTtsProvider(config)
+        : new EdgeNativeTtsProvider(); // giữ nguyên nhánh sau dấu ':' cũ của bạn
 
     public static IContextTranslator CreateTranslator(AppConfig config)
     {

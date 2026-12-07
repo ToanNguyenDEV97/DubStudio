@@ -33,13 +33,28 @@ public class AppConfig
     public string LocalTtsEndpoint { get; set; } = "http://127.0.0.1:8000/v1/audio/speech";
     public string LocalTtsApiKey { get; set; } = string.Empty;
 
+    /// <summary>OpenAiCompatible | FishSpeech | VieNeuGradio | F5Tts</summary>
+    public string LocalTtsProtocol { get; set; } = "OpenAiCompatible";
+
+    /// <summary>Tên model TTS (vd: tts-1, fish-speech-1.5) hoặc tên API Gradio (vd: /predict).</summary>
+    public string LocalTtsModel { get; set; } = "tts-1";
+
+    /// <summary>Voice ID / Reference ID dùng cho OpenAI, Fish Speech hoặc VieNeu-TTS.</summary>
+    public string LocalTtsVoice { get; set; } = "alloy";
+
+    /// <summary>Đường dẫn file âm thanh mẫu (.wav/.mp3) để clone giọng cho Fish Speech / VieNeu-TTS / F5-TTS.</summary>
+    public string LocalTtsRefAudioPath { get; set; } = string.Empty;
+
+    /// <summary>Nội dung lời thoại của file âm thanh mẫu (bắt buộc với F5-TTS, khuyên dùng với Fish Speech).</summary>
+    public string LocalTtsRefText { get; set; } = string.Empty;
+
     // --- Công cụ Media ---
     public string FfmpegPath { get; set; } = "ffmpeg";
     public string FfprobePath { get; set; } = "ffprobe";
 
     /// <summary>Số câu tạo giọng song song (0 = tự động theo cấu hình máy, 1..6 = chỉnh tay).</summary>
     public int TtsConcurrency { get; set; } = 0;
-    
+
     /// <summary>Tự động gọi AI rút gọn các câu tràn khung ngay sau khi chạy xong bước Tạo giọng.</summary>
     public bool AutoShortenOverflowAfterTts { get; set; } = false;
 

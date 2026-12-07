@@ -13,13 +13,16 @@ using DubStudio.Core.Services;
 using DubStudio.Engines.Pipelines;
 using DubStudio.Engines.Providers;
 using Microsoft.Win32;
+using DubStudio.Engines.Media;
+using LibVLCSharp.Shared;
+using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
 namespace DubStudio.App;
 
 public partial class MainWindow : Window
 {
     private readonly WorkspaceService _workspaceService = new();
-    private readonly MediaPlayer _audioPreviewPlayer = new();
+    private readonly System.Windows.Media.MediaPlayer _audioPreviewPlayer = new();
     private readonly DispatcherTimer _playbackTimer;
 
     private AppConfig _config;
@@ -31,10 +34,20 @@ public partial class MainWindow : Window
     private bool _syncingSelection;
     private bool _compareOriginal;
     private double _maxDubSpeed = 1.5;
+    private LibVLC? _libVlc;
+    private VlcMediaPlayer? _vlcPlayer;
+    private bool _vlcInitialized;
+    private volatile bool _vlcEndReached;
+    private volatile bool _pauseOnFirstFrame;
+    private bool _origAudioMuted;
+    private long _pendingSeekMs = -1;
+    private int _seekWorkerActive;
+    private TaskCompletionSource<bool>? _vlcViewLoadedTcs;
 
     public MainWindow()
     {
         InitializeComponent();
+        InitializeVlc();
 
         _config = _workspaceService.LoadConfig();
         _pipeline = AiProviderFactory.CreatePipeline(_config, _workspaceService);
@@ -47,10 +60,15 @@ public partial class MainWindow : Window
         TimelineCtrl.SegmentSelected += TimelineCtrl_SegmentSelected;
         TimelineCtrl.SubtitleTrackToggled += (s, on) => { _activeStyle.IsVisible = on; ChkShowLiveSub.IsChecked = on; ToolText.IsChecked = on; UpdateLiveSubtitle(TimelineCtrl.CurrentTime); };
         TimelineCtrl.BlurTrackToggled += (s, on) => ToggleBlurOverlay(on);
-        TimelineCtrl.OriginalAudioToggled += (s, on) => VideoPlayer.IsMuted = !on;
+        TimelineCtrl.OriginalAudioToggled += (s, on) =>
+        {
+            _origAudioMuted = !on;
+            if (_vlcPlayer != null) _vlcPlayer.Mute = _origAudioMuted;
+        };
 
         ApplySubtitleStyleToOverlay();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
+        Closed += (_, _) => DisposeVlc();
         RefreshAllCounters();
     }
 
@@ -68,7 +86,11 @@ public partial class MainWindow : Window
     private void BtnMaxRestore_Click(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
-    private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
+    private void BtnClose_Click(object sender, RoutedEventArgs e)
+    {
+        DisposeVlc();
+        Close();
+    }
 
     private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -114,7 +136,7 @@ public partial class MainWindow : Window
             return;
 
         // Space: phát / tạm dừng video
-        if (e.Key == Key.Space && VideoPlayer.Source != null)
+        if (e.Key == Key.Space && _currentProject != null && _vlcPlayer != null)
         {
             if (_isPlaying) PauseVideo();
             else PlayVideo();
@@ -123,7 +145,7 @@ public partial class MainWindow : Window
         }
 
         // Left / Right: tua nhanh video ±2s (giữ Shift ±5s)
-        if ((e.Key == Key.Left || e.Key == Key.Right) && _currentProject != null && VideoPlayer.Source != null)
+        if ((e.Key == Key.Left || e.Key == Key.Right) && _currentProject != null && _vlcPlayer != null)
         {
             double delta = (e.Key == Key.Right ? 1 : -1) * (isShift ? 5.0 : 2.0);
             SeekRelativeSeconds(delta);
@@ -141,12 +163,8 @@ public partial class MainWindow : Window
 
     private void SeekRelativeSeconds(double deltaSeconds)
     {
-        if (_currentProject == null || VideoPlayer.Source == null) return;
-        double target = Math.Clamp(TimelineCtrl.CurrentTime + deltaSeconds, 0, _currentProject.VideoDuration);
-        VideoPlayer.Position = TimeSpan.FromSeconds(target);
-        TimelineCtrl.CurrentTime = target;
-        UpdateTimecodeDisplay(target);
-        UpdateLiveSubtitle(target);
+        if (_currentProject == null) return;
+        SeekVideoTo(TimelineCtrl.CurrentTime + deltaSeconds);
     }
 
     // =========================================================================
@@ -167,7 +185,8 @@ public partial class MainWindow : Window
         BtnAudioMissing.IsEnabled = !busy && _currentProject != null;
         BtnShortenOverflows.IsEnabled = !busy && _currentProject != null &&
             _currentProject.Segments.Any(s => s.Status == "overflow");
-
+        BtnBatchQueue.IsEnabled = !busy;
+        ChkBatchMode.IsEnabled = !busy;
         TopProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         TopProgressBar.IsIndeterminate = busy;
 
@@ -207,7 +226,7 @@ public partial class MainWindow : Window
         TxtMissingAudioCount.Text = missingAudio.ToString();
         TxtOverflowCount.Text = attention.ToString();
         BtnShortenOverflows.IsEnabled = !_isBusy && hasVideo && attention > 0;
-        BtnShortenOverflows.Opacity = attention > 0 ? 1.0 : 0.45;
+        BtnShortenOverflows.Opacity = attention > 0 ? 1.0 : 0.62;
 
         TxtStep1Status.Text = total == 0 ? "Chưa có phụ đề" : $"Đã tách {total} câu ({_currentProject?.SourceLang ?? "auto"})";
         TxtStep2Status.Text = total == 0 ? "Chờ phụ đề" : $"Đã dịch {total - untranslated}/{total} câu";
@@ -303,15 +322,14 @@ public partial class MainWindow : Window
             EmptyVideoState.Visibility = Visibility.Collapsed;
             BtnHeaderImportEmpty.Visibility = Visibility.Collapsed;
             PanelVideoLoadedHeader.Visibility = Visibility.Visible;
-            VideoPlayer.Visibility = Visibility.Visible;
+            VideoViewPlayer.Visibility = Visibility.Visible;
             VideoOverlayCanvas.Visibility = Visibility.Visible;
 
             TxtVideoFileName.Text = Path.GetFileName(_currentProject.SourceVideo);
             TxtVideoDurHeader.Text = TimeSpan.FromSeconds(_currentProject.VideoDuration).ToString(@"mm\:ss");
             TxtVideoSpecsHeader.Text = $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
 
-            VideoPlayer.Source = new Uri(_currentProject.SourceVideo);
-            VideoPlayer.Play();
+            await OpenVideoSourceAsync(_currentProject.SourceVideo, autoPlay: false);
 
             BindSegmentsToUi(reloadTimelineCache: true);
             UpdateTimecodeDisplay(0);
@@ -368,8 +386,8 @@ public partial class MainWindow : Window
     {
         PauseVideo();
         StopAudioPreview();
-        VideoPlayer.Source = null;
-        VideoPlayer.Visibility = Visibility.Collapsed;
+        _vlcPlayer?.Stop();
+        VideoViewPlayer.Visibility = Visibility.Collapsed;
         VideoOverlayCanvas.Visibility = Visibility.Collapsed;
         LiveSubContainer.Visibility = Visibility.Collapsed;
         BlurBoxVisual.Visibility = Visibility.Collapsed;
@@ -1048,25 +1066,52 @@ public partial class MainWindow : Window
     private void PauseVideo()
     {
         _isPlaying = false;
+        _pauseOnFirstFrame = false;
         _playbackTimer.Stop();
-        VideoPlayer.Pause();
+        try { _vlcPlayer?.SetPause(true); } catch { }
         IconPlayPause.Data = (Geometry)FindResource("IconPlay");
     }
 
     private void PlayVideo()
     {
-        if (VideoPlayer.Source == null) return;
+        if (_vlcPlayer == null || _currentProject == null) return;
+
         StopAudioPreview();
+        _vlcEndReached = false;
+        _pauseOnFirstFrame = false;
+        _vlcPlayer.Mute = _origAudioMuted;
+
+        var state = _vlcPlayer.State;
+        if (_vlcPlayer.Media == null || state == VLCState.Ended || state == VLCState.Stopped || state == VLCState.NothingSpecial)
+        {
+            double resumeSec = TimelineCtrl.CurrentTime;
+            if (resumeSec >= _currentProject.VideoDuration - 0.3)
+                resumeSec = 0;
+
+            _ = OpenVideoSourceAsync(_currentProject.SourceVideo, autoPlay: true, startAtSeconds: resumeSec);
+            return;
+        }
+
+        _vlcPlayer.Play();
         _isPlaying = true;
-        VideoPlayer.Play();
         _playbackTimer.Start();
         IconPlayPause.Data = (Geometry)FindResource("IconPause");
     }
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
     {
-        if (_currentProject == null || VideoPlayer.Source == null) return;
-        var pos = VideoPlayer.Position.TotalSeconds;
+        if (_currentProject == null || _vlcPlayer == null) return;
+
+        if (_vlcEndReached)
+        {
+            _vlcEndReached = false;
+            PauseVideo();
+            return;
+        }
+
+        if (!_isPlaying || _seekWorkerActive == 1) return;
+
+        var pos = Math.Max(0, _vlcPlayer.Time / 1000.0);
         TimelineCtrl.CurrentTime = pos;
         UpdateTimecodeDisplay(pos);
         UpdateLiveSubtitle(pos);
@@ -1107,18 +1152,179 @@ public partial class MainWindow : Window
         LiveSubText.Text = display;
         LiveSubContainer.Visibility = Visibility.Visible;
     }
-
-    private void VideoPlayer_MediaOpened(object sender, RoutedEventArgs e)
+    private void VideoViewPlayer_Loaded(object sender, RoutedEventArgs e)
     {
-        try { VideoPlayer.SpeedRatio = SliderPlaySpeed.Value; } catch { }
-        if (!_isPlaying)
-        {
-            VideoPlayer.Position = TimeSpan.Zero;
-            VideoPlayer.Pause();
-        }
+        InitializeVlc();
+        if (_vlcPlayer != null && VideoViewPlayer.MediaPlayer != _vlcPlayer)
+            VideoViewPlayer.MediaPlayer = _vlcPlayer;
+
+        _vlcViewLoadedTcs?.TrySetResult(true);
     }
 
-    private void VideoPlayer_MediaEnded(object sender, RoutedEventArgs e) => PauseVideo();
+    private void InitializeVlc()
+    {
+        if (_vlcInitialized) return;
+        LibVLCSharp.Shared.Core.Initialize();
+        _libVlc = new LibVLC("--no-osd", "--avcodec-hw=any");
+        _vlcPlayer = new VlcMediaPlayer(_libVlc);
+
+        _vlcPlayer.EndReached += (_, _) => _vlcEndReached = true;
+        _vlcPlayer.Playing += (_, _) =>
+        {
+            if (!_pauseOnFirstFrame) return;
+            _pauseOnFirstFrame = false;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(150);
+                try
+                {
+                    if (_vlcPlayer != null && !_isPlaying)
+                    {
+                        _vlcPlayer.SetPause(true);
+                        _vlcPlayer.Time = 0;
+                        _vlcPlayer.Mute = _origAudioMuted;
+                    }
+                }
+                catch { }
+            });
+        };
+
+        if (VideoViewPlayer.IsLoaded)
+            VideoViewPlayer.MediaPlayer = _vlcPlayer;
+
+        _vlcInitialized = true;
+    }
+
+    private async Task OpenVideoSourceAsync(string filePath, bool autoPlay = false, double startAtSeconds = 0)
+    {
+        InitializeVlc();
+        if (_libVlc == null || _vlcPlayer == null) return;
+
+        // Chờ VideoViewPlayer tạo xong khung HWND rồi mới phát để không bung cửa sổ rời
+        if (!VideoViewPlayer.IsLoaded)
+        {
+            _vlcViewLoadedTcs ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            VideoViewPlayer.UpdateLayout();
+            await Task.WhenAny(_vlcViewLoadedTcs.Task, Task.Delay(500));
+        }
+
+        if (VideoViewPlayer.MediaPlayer != _vlcPlayer)
+        {
+            VideoViewPlayer.MediaPlayer = _vlcPlayer;
+            await Task.Delay(50);
+        }
+
+        _vlcEndReached = false;
+        _pauseOnFirstFrame = !autoPlay;
+        _vlcPlayer.Mute = !autoPlay || _origAudioMuted;
+
+        var fullPath = Path.GetFullPath(filePath);
+        using var media = new Media(_libVlc, fullPath, FromType.FromPath);
+        _vlcPlayer.Play(media);
+
+        try { _vlcPlayer.SetRate((float)Math.Round(SliderPlaySpeed.Value, 1)); } catch { }
+
+        if (autoPlay)
+        {
+            _isPlaying = true;
+            _playbackTimer.Start();
+            IconPlayPause.Data = (Geometry)FindResource("IconPause");
+            if (startAtSeconds > 0.1)
+                SeekVideoTo(startAtSeconds);
+        }
+        else
+        {
+            _isPlaying = false;
+            _playbackTimer.Stop();
+            IconPlayPause.Data = (Geometry)FindResource("IconPlay");
+        }
+
+        TxtMiniStatus.Text = $"•  Đã nạp video: {Path.GetFileName(fullPath)}";
+    }
+
+    private void SeekVideoTo(double seconds)
+    {
+        if (_currentProject == null) return;
+        double clamped = Math.Clamp(seconds, 0, Math.Max(0, _currentProject.VideoDuration));
+
+        TimelineCtrl.CurrentTime = clamped;
+        UpdateTimecodeDisplay(clamped);
+        UpdateLiveSubtitle(clamped);
+
+        if (_vlcPlayer == null) return;
+
+        long targetMs = (long)(clamped * 1000.0);
+        Interlocked.Exchange(ref _pendingSeekMs, targetMs);
+
+        if (Interlocked.CompareExchange(ref _seekWorkerActive, 1, 0) != 0)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    long ms = Interlocked.Exchange(ref _pendingSeekMs, -1);
+                    if (ms < 0) break;
+
+                    var player = _vlcPlayer;
+                    var lib = _libVlc;
+                    var src = _currentProject?.SourceVideo;
+                    if (player == null) break;
+
+                    try
+                    {
+                        var state = player.State;
+                        if ((state == VLCState.Ended || state == VLCState.Stopped || state == VLCState.NothingSpecial)
+                            && lib != null && !string.IsNullOrWhiteSpace(src) && File.Exists(src))
+                        {
+                            _pauseOnFirstFrame = false;
+                            if (!_isPlaying) player.Mute = true;
+                            using var media = new Media(lib, Path.GetFullPath(src), FromType.FromPath);
+                            player.Play(media);
+                            await Task.Delay(140);
+                            if (!_isPlaying)
+                            {
+                                player.SetPause(true);
+                                player.Mute = _origAudioMuted;
+                            }
+                        }
+
+                        player.Time = ms;
+                    }
+                    catch { }
+
+                    await Task.Delay(40);
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _seekWorkerActive, 0);
+                long remaining = Interlocked.Read(ref _pendingSeekMs);
+                if (remaining >= 0 && _currentProject != null)
+                    Dispatcher.BeginInvoke(() => SeekVideoTo(remaining / 1000.0));
+            }
+        });
+    }
+
+    private void DisposeVlc()
+    {
+        _playbackTimer.Stop();
+        try
+        {
+            if (_vlcPlayer != null)
+            {
+                VideoViewPlayer.MediaPlayer = null;
+                _vlcPlayer.Stop();
+                _vlcPlayer.Dispose();
+                _vlcPlayer = null;
+            }
+            _libVlc?.Dispose();
+            _libVlc = null;
+        }
+        catch { }
+    }
 
     private void BtnTogglePlay_Click(object sender, RoutedEventArgs e)
     {
@@ -1128,10 +1334,7 @@ public partial class MainWindow : Window
 
     private void TimelineCtrl_SeekRequested(object? sender, double seconds)
     {
-        if (VideoPlayer.Source != null)
-            VideoPlayer.Position = TimeSpan.FromSeconds(seconds);
-        UpdateTimecodeDisplay(seconds);
-        UpdateLiveSubtitle(seconds);
+        SeekVideoTo(seconds);
     }
 
     private void TimelineCtrl_SegmentSelected(object? sender, SegmentItem seg)
@@ -1148,11 +1351,7 @@ public partial class MainWindow : Window
         if (ListSegments.SelectedItem is SegmentItem seg)
         {
             TimelineCtrl.HighlightSegment(seg.Id);
-            TimelineCtrl.CurrentTime = seg.Start;
-            if (VideoPlayer.Source != null)
-                VideoPlayer.Position = TimeSpan.FromSeconds(seg.Start);
-            UpdateTimecodeDisplay(seg.Start);
-            UpdateLiveSubtitle(seg.Start);
+            SeekVideoTo(seg.Start);
         }
     }
 
@@ -1259,9 +1458,9 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         var speed = Math.Round(SliderPlaySpeed.Value, 1);
         TxtPlaySpeedVal.Text = $"{speed:0.0}x";
-        if (VideoPlayer.Source != null)
+        if (_vlcPlayer != null)
         {
-            try { VideoPlayer.SpeedRatio = speed; } catch { }
+            try { _vlcPlayer.SetRate((float)speed); } catch { }
         }
     }
 
@@ -1287,6 +1486,155 @@ public partial class MainWindow : Window
         if (Directory.Exists(dir))
             Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
     }
+    private void BtnProjectsMenu_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu
+        {
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1B22")),
+            BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#343440")),
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F4F4F5")),
+            Padding = new Thickness(4)
+        };
+
+        var openFolderItem = new MenuItem
+        {
+            Header = "📂  Mở thư mục dự án hiện tại",
+            Foreground = Brushes.White
+        };
+        openFolderItem.Click += (_, _) => BtnOpenFolder_Click(this, new RoutedEventArgs());
+        menu.Items.Add(openFolderItem);
+        menu.Items.Add(new Separator());
+
+        var headerItem = new MenuItem
+        {
+            Header = "DỰ ÁN GẦN ĐÂY (MỞ LẠI KHÔNG CẦN CHẠY LẠI WHISPER)",
+            IsEnabled = false,
+            FontSize = 10.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E5B84B"))
+        };
+        menu.Items.Add(headerItem);
+
+        var recents = WorkspaceStorageService.GetRecentProjects(_workspaceService.WorkspacesDir, 10);
+        if (recents.Count == 0)
+        {
+            menu.Items.Add(new MenuItem
+            {
+                Header = "Chưa có dự án nào được lưu",
+                IsEnabled = false,
+                Foreground = Brushes.Gray
+            });
+        }
+        else
+        {
+            foreach (var proj in recents)
+            {
+                bool isCurrent = _currentProject != null &&
+                                 string.Equals(_currentProject.WorkspaceDir, proj.WorkspaceDir, StringComparison.OrdinalIgnoreCase);
+
+                var prefix = isCurrent ? "● " : "🎬 ";
+                var item = new MenuItem
+                {
+                    Header = $"{prefix}{proj.VideoFileName}   ({proj.SegmentCount} câu · {proj.SizeDisplay} · {proj.LastModifiedDisplay})",
+                    Foreground = isCurrent
+                        ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F5D06B"))
+                        : Brushes.White,
+                    ToolTip = proj.SourceVideoPath
+                };
+
+                var targetDir = proj.WorkspaceDir;
+                item.Click += async (_, _) => await LoadExistingProjectAsync(targetDir);
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.PlacementTarget = BtnProjectsMenu;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private async Task LoadExistingProjectAsync(string workspaceDir)
+    {
+        if (_isBusy) return;
+
+        PauseVideo();
+        StopAudioPreview();
+        SetBusy(true, "Đang khôi phục dự án đã lưu...");
+
+        try
+        {
+            var loaded = await Task.Run(() => _workspaceService.LoadProject(workspaceDir));
+            if (string.IsNullOrWhiteSpace(loaded.SourceVideo) || !File.Exists(loaded.SourceVideo))
+            {
+                MessageBox.Show(
+                    $"Không tìm thấy file video gốc của dự án:\n{loaded.SourceVideo}\n\nHãy kiểm tra xem file có bị di chuyển hay đổi tên không.",
+                    "Thiếu file video gốc",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            _currentProject = loaded;
+            _activeStyle = _currentProject.SubtitleStyle ?? new SubtitleStyle();
+            _currentProject.SubtitleStyle = _activeStyle;
+
+            // Khôi phục thông số nhập liệu & ngôn ngữ
+            TxtContextNote.Text = _currentProject.ContextNote ?? string.Empty;
+            TxtMovieProfile.Text = _currentProject.FilmProfile ?? string.Empty;
+            TxtPronunciationDict.Text = _currentProject.PronunciationDictionary ?? string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(_currentProject.SourceLang))
+            {
+                foreach (ComboBoxItem item in CmbSourceLang.Items)
+                {
+                    if (string.Equals(item.Tag?.ToString(), _currentProject.SourceLang, StringComparison.OrdinalIgnoreCase))
+                    {
+                        CmbSourceLang.SelectedItem = item;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                CmbSourceLang.SelectedIndex = 0;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_currentProject.DefaultVoice))
+                CmbVoice.SelectedValue = _currentProject.DefaultVoice;
+
+            SyncStyleSlidersFromModel();
+
+            // Hiển thị sân khấu video & Timeline
+            EmptyVideoState.Visibility = Visibility.Collapsed;
+            BtnHeaderImportEmpty.Visibility = Visibility.Collapsed;
+            PanelVideoLoadedHeader.Visibility = Visibility.Visible;
+            VideoViewPlayer.Visibility = Visibility.Visible;
+            VideoOverlayCanvas.Visibility = Visibility.Visible;
+
+            TxtVideoFileName.Text = Path.GetFileName(_currentProject.SourceVideo);
+            TxtVideoDurHeader.Text = TimeSpan.FromSeconds(_currentProject.VideoDuration).ToString(@"mm\:ss");
+            TxtVideoSpecsHeader.Text = $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
+
+            await OpenVideoSourceAsync(_currentProject.SourceVideo, autoPlay: false);
+
+            BindSegmentsToUi(reloadTimelineCache: true);
+            UpdateTimecodeDisplay(0);
+            ToolMosaic.IsChecked = _currentProject.BlurEnabled;
+            SyncBlurBoxVisualFromProject();
+            UpdateLiveSubtitle(0);
+
+            TxtMiniStatus.Text = $"•  Đã mở lại dự án: {Path.GetFileName(_currentProject.SourceVideo)} ({_currentProject.Segments.Count} câu)";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi mở dự án cũ", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+            RefreshAllCounters();
+        }
+    }
 
     private void BtnSettings_Click(object sender, RoutedEventArgs e)
     {
@@ -1298,5 +1646,42 @@ public partial class MainWindow : Window
             ReloadVoices();
             TxtMiniStatus.Text = "•  Đã lưu cài đặt AI mới";
         }
+    }
+    private void BtnBatchQueue_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy) return;
+
+        PauseVideo();
+        StopAudioPreview();
+
+        var batchOptions = new BatchRunOptions
+        {
+            SourceLang = GetSelectedSourceLang(),
+            DefaultVoice = CmbVoice.SelectedValue?.ToString() ?? "vi-VN-NamMinhNeural",
+            ContextNote = TxtContextNote.Text,
+            InitialFilmProfile = TxtMovieProfile.Text.Trim(),
+            ShareFilmProfileAcrossBatch = true,
+            PronunciationDictionary = TxtPronunciationDict.Text,
+            OrigVolume = SliderOrigVol.Value,
+            DubVolume = SliderDubVol.Value,
+            MaxSafeSpeed = _maxDubSpeed,
+            AutoShortenOverflow = _config.AutoShortenOverflowAfterTts,
+            BurnSubtitles = _activeStyle.IsVisible,
+            SubtitleStyle = _activeStyle,
+            ExportDirectory = _config.CustomExportDirectory,
+            ContinueOnError = true
+        };
+
+        var dlg = new BatchQueueWindow(_config, _pipeline, _workspaceService, batchOptions)
+        {
+            Owner = this
+        };
+        dlg.ShowDialog();
+        TxtMiniStatus.Text = "•  Đã đóng cửa sổ Batch Mode";
+    }
+    private void ChkBatchMode_Click(object sender, RoutedEventArgs e)
+    {
+        ChkBatchMode.IsChecked = false;
+        BtnBatchQueue_Click(sender, e);
     }
 }

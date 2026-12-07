@@ -9,7 +9,8 @@
         AllowsTransparency="False"
         Background="#0A0A0C"
         Foreground="#F4F4F5"
-        StateChanged="Window_StateChanged">
+        StateChanged="Window_StateChanged"
+        xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="30"
@@ -76,11 +77,11 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- Nút Thư mục dự án -->
-                    <Button Background="Transparent" BorderThickness="0" Padding="14,5" Click="BtnOpenFolder_Click">
+                    <!-- Nút Dự án (Menu Dự án gần đây + Mở thư mục) -->
+                    <Button x:Name="BtnProjectsMenu" Background="Transparent" BorderThickness="0" Padding="14,5" Click="BtnProjectsMenu_Click">
                         <StackPanel HorizontalAlignment="Center">
                             <Path Data="{StaticResource IconFolder}" Stroke="#9A9AA6" StrokeThickness="1.5" Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" Margin="0,0,0,2"/>
-                            <TextBlock Text="Dự án" FontSize="10.5" Foreground="#9A9AA6" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Dự án ▾" FontSize="10.5" Foreground="#9A9AA6" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -94,6 +95,12 @@
                     </Button>
                     <Button Style="{StaticResource CircleIconButton}" Margin="0,0,7,0" ToolTip="Cài đặt AI (API Key, Whisper, Local TTS)" Click="BtnSettings_Click">
                         <Path Data="{StaticResource IconSettings}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="14" Height="14" Stretch="Uniform"/>
+                    </Button>
+                    <Button x:Name="BtnBatchQueue" Background="#1D1D24" BorderBrush="#343440" Foreground="#E4E4E7" Padding="10,6" Margin="0,0,7,0" ToolTip="Mở hàng đợi xử lý tự động nhiều video liên tiếp" Click="BtnBatchQueue_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconLayers}" Stroke="#E5B84B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"/>
+                            <TextBlock Text="Batch" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </Button>
                     <Button x:Name="BtnTurbo" Style="{StaticResource CircleIconButton}" Background="#E5B84B" BorderBrush="#E5B84B" Foreground="#121214" Margin="0,0,12,0" ToolTip="Chạy nhanh trọn gói (2 → 4)" Click="BtnRunAuto_Click">
                         <Path Data="{StaticResource IconBolt}" Fill="#121214" Stroke="#121214" StrokeThickness="0.8" Width="13" Height="13" Stretch="Uniform"/>
@@ -815,70 +822,69 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <!-- Trình phát Video -->
-                                <MediaElement x:Name="VideoPlayer"
-                                              LoadedBehavior="Manual"
-                                              UnloadedBehavior="Stop"
-                                              ScrubbingEnabled="True"
-                                              Stretch="Uniform"
-                                              Visibility="Collapsed"
-                                              MediaOpened="VideoPlayer_MediaOpened"
-                                              MediaEnded="VideoPlayer_MediaEnded"/>
+                                <!-- Trình phát Video LibVLC (chứa lớp phủ bên trong để không bị che) -->
+                                <vlc:VideoView x:Name="VideoViewPlayer"
+                                               Focusable="False"
+                                               Visibility="Collapsed"
+                                               Loaded="VideoViewPlayer_Loaded">
+                                    <Grid Background="Transparent">
+                                        <!-- Canvas lớp phủ tương tác (Khung làm mờ xóa sub gốc kéo thả được) -->
+                                        <Canvas x:Name="VideoOverlayCanvas"
+                                                Background="{x:Null}"
+                                                Visibility="Collapsed">
+                                            <Border x:Name="BlurBoxVisual"
+                                                    Width="320" Height="56"
+                                                    Background="#55EA580C"
+                                                    BorderBrush="#F97316"
+                                                    BorderThickness="1.8"
+                                                    CornerRadius="4"
+                                                    Visibility="Collapsed">
+                                                <Grid>
+                                                    <Thumb x:Name="BlurDragThumb" Background="Transparent" Cursor="SizeAll" DragDelta="BlurDragThumb_DragDelta">
+                                                        <Thumb.Template>
+                                                            <ControlTemplate TargetType="Thumb">
+                                                                <Border Background="Transparent">
+                                                                    <TextBlock Text="Kéo đặt vùng làm mờ sub gốc" FontSize="11" FontWeight="SemiBold" Foreground="#FFF7ED" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                </Border>
+                                                            </ControlTemplate>
+                                                        </Thumb.Template>
+                                                    </Thumb>
+                                                    <Thumb x:Name="BlurResizeThumb" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE" DragDelta="BlurResizeThumb_DragDelta">
+                                                        <Thumb.Template>
+                                                            <ControlTemplate TargetType="Thumb">
+                                                                <Border Background="#F97316" CornerRadius="2"/>
+                                                            </ControlTemplate>
+                                                        </Thumb.Template>
+                                                    </Thumb>
+                                                </Grid>
+                                            </Border>
+                                        </Canvas>
 
-                                <!-- Canvas lớp phủ tương tác (Khung làm mờ xóa sub gốc kéo thả được) -->
-                                <Canvas x:Name="VideoOverlayCanvas" Background="Transparent" Visibility="Collapsed">
-                                    <Border x:Name="BlurBoxVisual"
-                                            Width="320" Height="56"
-                                            Background="#55EA580C"
-                                            BorderBrush="#F97316"
-                                            BorderThickness="1.8"
-                                            CornerRadius="4"
-                                            Visibility="Collapsed">
-                                        <Grid>
-                                            <Thumb x:Name="BlurDragThumb" Background="Transparent" Cursor="SizeAll" DragDelta="BlurDragThumb_DragDelta">
-                                                <Thumb.Template>
-                                                    <ControlTemplate TargetType="Thumb">
-                                                        <Border Background="Transparent">
-                                                            <TextBlock Text="Kéo đặt vùng làm mờ sub gốc" FontSize="11" FontWeight="SemiBold" Foreground="#FFF7ED" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        </Border>
-                                                    </ControlTemplate>
-                                                </Thumb.Template>
-                                            </Thumb>
-                                            <!-- Tay kéo đổi kích thước góc dưới phải -->
-                                            <Thumb x:Name="BlurResizeThumb" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE" DragDelta="BlurResizeThumb_DragDelta">
-                                                <Thumb.Template>
-                                                    <ControlTemplate TargetType="Thumb">
-                                                        <Border Background="#F97316" CornerRadius="2"/>
-                                                    </ControlTemplate>
-                                                </Thumb.Template>
-                                            </Thumb>
-                                        </Grid>
-                                    </Border>
-                                </Canvas>
-
-                                <!-- Lớp phủ phụ đề xem trước Live -->
-                                <Border x:Name="LiveSubContainer"
-                                        VerticalAlignment="Bottom"
-                                        HorizontalAlignment="Center"
-                                        Margin="24,0,24,22"
-                                        Padding="12,5"
-                                        CornerRadius="5"
-                                        Background="#B8000000"
-                                        Visibility="Collapsed"
-                                        IsHitTestVisible="False">
-                                    <TextBlock x:Name="LiveSubText"
-                                               Text=""
-                                               Foreground="#FFFFFF"
-                                               FontSize="20"
-                                               FontWeight="Bold"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               MaxWidth="560">
-                                        <TextBlock.Effect>
-                                            <DropShadowEffect Color="Black" BlurRadius="4" ShadowDepth="1.5" Opacity="0.9"/>
-                                        </TextBlock.Effect>
-                                    </TextBlock>
-                                </Border>
+                                        <!-- Lớp phủ phụ đề xem trước Live -->
+                                        <Border x:Name="LiveSubContainer"
+                                                VerticalAlignment="Bottom"
+                                                HorizontalAlignment="Center"
+                                                Margin="24,0,24,22"
+                                                Padding="12,5"
+                                                CornerRadius="5"
+                                                Background="#B8000000"
+                                                Visibility="Collapsed"
+                                                IsHitTestVisible="False">
+                                            <TextBlock x:Name="LiveSubText"
+                                                       Text=""
+                                                       Foreground="#FFFFFF"
+                                                       FontSize="20"
+                                                       FontWeight="Bold"
+                                                       TextAlignment="Center"
+                                                       TextWrapping="Wrap"
+                                                       MaxWidth="560">
+                                                <TextBlock.Effect>
+                                                    <DropShadowEffect Color="Black" BlurRadius="4" ShadowDepth="1.5" Opacity="0.9"/>
+                                                </TextBlock.Effect>
+                                            </TextBlock>
+                                        </Border>
+                                    </Grid>
+                                </vlc:VideoView>
                             </Grid>
                         </Border>
                     </Grid>
@@ -1116,61 +1122,51 @@
                             </ListBox>
                         </Grid>
 
-                        <!-- 2 Nút ghim đáy: Dịch thiếu (N) & Tạo giọng thiếu (N) -->
-                        <Grid Grid.Row="3" Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="8"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+                        <!-- 3 Nút ghim đáy: Dịch thiếu | Tạo giọng thiếu & Rút gọn tràn khung -->
+                        <StackPanel Grid.Row="3" Margin="0,8,0,0">
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
 
-                            <Button x:Name="BtnTranslateMissing" Grid.Column="0" Background="#1B1B20" BorderBrush="#2A2A33" Padding="8,7" Click="BtnTranslateMissing_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource IconTranslate}" Stroke="#9A9AA6" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"/>
-                                    <TextBlock Text="Dịch thiếu" FontSize="11.5" Foreground="#C4C4CC"/>
-                                    <Border Background="#26262F" CornerRadius="8" Padding="5,1" Margin="6,0,0,0">
-                                        <TextBlock x:Name="TxtMissingTransCount" Text="0" FontSize="10" Foreground="#E5B84B" FontWeight="Bold"/>
-                                    </Border>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="BtnAudioMissing"
-                                    Click="BtnAudioMissing_Click"
-                                    Margin="6,0,0,0"
-                                    Padding="10,5"
-                                    Cursor="Hand">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="Tạo giọng thiếu" VerticalAlignment="Center"/>
-                                    <Border Background="#2A2A35" CornerRadius="8" Margin="6,0,0,0" Padding="5,1">
-                                        <TextBlock x:Name="TxtMissingAudioCount"
-                                                Text="0"
-                                                FontSize="10.5"
-                                                FontWeight="Bold"
-                                                Foreground="#F4F4F5"/>
-                                    </Border>
-                                </StackPanel>
-                            </Button>
+                                <Button x:Name="BtnTranslateMissing" Grid.Column="0" Background="#1B1B20" BorderBrush="#2A2A33" Padding="8,7" Click="BtnTranslateMissing_Click">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Path Data="{StaticResource IconTranslate}" Stroke="#9A9AA6" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0"/>
+                                        <TextBlock Text="Dịch thiếu" FontSize="11.5" Foreground="#C4C4CC"/>
+                                        <Border Background="#26262F" CornerRadius="8" Padding="5,1" Margin="5,0,0,0">
+                                            <TextBlock x:Name="TxtMissingTransCount" Text="0" FontSize="10" Foreground="#E5B84B" FontWeight="Bold"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="BtnAudioMissing" Grid.Column="2" Background="#1B1B20" BorderBrush="#2A2A33" Padding="8,7" Click="BtnAudioMissing_Click" Cursor="Hand">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock Text="Tạo giọng thiếu" FontSize="11.5" Foreground="#C4C4CC" VerticalAlignment="Center"/>
+                                        <Border Background="#26262F" CornerRadius="8" Margin="5,0,0,0" Padding="5,1">
+                                            <TextBlock x:Name="TxtMissingAudioCount" Text="0" FontSize="10" FontWeight="Bold" Foreground="#E5B84B"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
 
                             <Button x:Name="BtnShortenOverflows"
                                     Click="BtnShortenOverflows_Click"
-                                    Margin="6,0,0,0"
-                                    Padding="10,5"
+                                    Padding="10,6"
                                     Background="#2A2215"
                                     BorderBrush="#7A5E22"
                                     Foreground="#F5D06B"
                                     Cursor="Hand"
                                     ToolTip="Tự gọi AI viết ngắn lại các câu tràn khung (Cần chú ý) và tạo lại giọng đọc">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="✂ Rút gọn tràn" VerticalAlignment="Center"/>
-                                    <Border Background="#E5B84B" CornerRadius="8" Margin="6,0,0,0" Padding="5,1">
-                                        <TextBlock x:Name="TxtOverflowCount"
-                                                Text="0"
-                                                FontSize="10.5"
-                                                FontWeight="Bold"
-                                                Foreground="#141417"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="✂ Rút gọn câu tràn khung" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#F5D06B"/>
+                                    <Border Background="#E5B84B" CornerRadius="8" Margin="6,0,0,0" Padding="6,1">
+                                        <TextBlock x:Name="TxtOverflowCount" Text="0" FontSize="10" FontWeight="Bold" Foreground="#141417"/>
                                     </Border>
                                 </StackPanel>
                             </Button>
-                        </Grid>
+                        </StackPanel>
                     </Grid>
 
                     <!-- PANEL TAB 2: THUỘC TÍNH KIỂU CHỮ & PRESETS -->
@@ -1294,7 +1290,10 @@
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Path Data="{StaticResource IconLayers}" Stroke="#9A9AA6" StrokeThickness="1.4" Width="12" Height="12" Stretch="Uniform" Margin="0,0,6,0"/>
                                     <TextBlock Text="Batch Mode" FontSize="11" Foreground="#C4C4CC" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <CheckBox x:Name="ChkBatchMode" Style="{StaticResource SwitchCheckBox}" ToolTip="Chế độ xử lý hàng loạt (Giai đoạn tiếp theo)"/>
+                                    <CheckBox x:Name="ChkBatchMode"
+                                        Style="{StaticResource SwitchCheckBox}"
+                                        Click="ChkBatchMode_Click"
+                                        ToolTip="Mở hàng đợi xử lý hàng loạt nhiều video"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

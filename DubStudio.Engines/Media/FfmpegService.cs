@@ -525,4 +525,26 @@ public class FfmpegService
         var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
         return $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2},{ts.Milliseconds:D3}";
     }
+
+    public async Task<string> CreatePreviewProxyAsync(
+        string sourceVideo, string workspaceDir, CancellationToken ct = default)
+    {
+        var proxyPath = Path.Combine(workspaceDir, "preview_wmp.mp4");
+        if (File.Exists(proxyPath) && new FileInfo(proxyPath).Length > 10_000)
+            return proxyPath;
+
+        await RunProcessAsync(_ffmpegPath, new[]
+        {
+            "-y", "-i", sourceVideo,
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.1",
+            "-preset", "ultrafast", "-crf", "24",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+            "-movflags", "+faststart",
+            proxyPath
+        }, ct);
+
+        return proxyPath;
+    }
 }

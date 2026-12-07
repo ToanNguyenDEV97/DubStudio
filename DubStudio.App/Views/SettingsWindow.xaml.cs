@@ -20,6 +20,7 @@ public partial class SettingsWindow : Window
     private readonly string? _activeWorkspaceDir;
     private readonly ObservableCollection<WhisperModelRow> _modelRows = new();
     private CancellationTokenSource? _downloadCts;
+    private readonly MediaPlayer _ttsPreviewPlayer = new();
 
     public SettingsWindow(
         AppConfig currentConfig,
@@ -31,7 +32,11 @@ public partial class SettingsWindow : Window
         _workspaceService = workspaceService ?? new WorkspaceService();
         _activeWorkspaceDir = activeWorkspaceDir;
 
-        Closing += (_, _) => _downloadCts?.Cancel();
+        Closing += (_, _) =>
+        {
+            _downloadCts?.Cancel();
+            StopTtsPreview();
+        };
 
         LoadGeneralTab();
         LoadApiKeysTab();
@@ -85,6 +90,11 @@ public partial class SettingsWindow : Window
         CmbTtsProvider.SelectedIndex = Config.TtsProviderType == "LocalHttp" ? 1 : 0;
         TxtLocalTtsUrl.Text = Config.LocalTtsEndpoint;
         TxtLocalTtsKey.Text = Config.LocalTtsApiKey;
+        SelectLocalTtsProtocol(Config.LocalTtsProtocol);
+        TxtLocalTtsModel.Text = string.IsNullOrWhiteSpace(Config.LocalTtsModel) ? "tts-1" : Config.LocalTtsModel;
+        TxtLocalTtsVoice.Text = string.IsNullOrWhiteSpace(Config.LocalTtsVoice) ? "alloy" : Config.LocalTtsVoice;
+        TxtLocalTtsRefAudio.Text = Config.LocalTtsRefAudioPath;
+        TxtLocalTtsRefText.Text = Config.LocalTtsRefText;
         UpdateTtsPanels();
 
         TxtFfmpegStatus.Text = DetectFfmpegSummary();
@@ -113,6 +123,133 @@ public partial class SettingsWindow : Window
         if (PanelLocalTts == null) return;
         var tag = (CmbTtsProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "EdgeCli";
         PanelLocalTts.Visibility = tag == "LocalHttp" ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void SelectLocalTtsProtocol(string? protocolTag)
+    {
+        var target = (protocolTag ?? "OpenAiCompatible").Trim();
+        for (int i = 0; i < CmbLocalTtsProtocol.Items.Count; i++)
+        {
+            if ((CmbLocalTtsProtocol.Items[i] as ComboBoxItem)?.Tag?.ToString()
+                .Equals(target, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                CmbLocalTtsProtocol.SelectedIndex = i;
+                return;
+            }
+        }
+        CmbLocalTtsProtocol.SelectedIndex = 0;
+    }
+
+    private void BtnPresetLocalOpenAi_Click(object sender, RoutedEventArgs e)
+    {
+        SelectLocalTtsProtocol("OpenAiCompatible");
+        TxtLocalTtsUrl.Text = "http://127.0.0.1:8000/v1/audio/speech";
+        TxtLocalTtsModel.Text = "tts-1";
+        TxtLocalTtsVoice.Text = "alloy";
+        TxtLocalTtsTestStatus.Text = "Đã áp cấu hình mẫu OpenAI-Compatible.";
+    }
+
+    private void BtnPresetFishSpeech_Click(object sender, RoutedEventArgs e)
+    {
+        SelectLocalTtsProtocol("FishSpeech");
+        TxtLocalTtsUrl.Text = "http://127.0.0.1:8080/v1/tts";
+        TxtLocalTtsModel.Text = "fish-speech-1.5";
+        TxtLocalTtsVoice.Text = string.Empty;
+        TxtLocalTtsTestStatus.Text = "Đã áp cấu hình mẫu Fish Speech (chọn thêm file giọng mẫu hoặc điền Reference ID).";
+    }
+
+    private void BtnPresetVieNeu_Click(object sender, RoutedEventArgs e)
+    {
+        SelectLocalTtsProtocol("VieNeuGradio");
+        TxtLocalTtsUrl.Text = "http://127.0.0.1:7860";
+        TxtLocalTtsModel.Text = "synthesize";
+        TxtLocalTtsVoice.Text = "default";
+        TxtLocalTtsTestStatus.Text = "Đã áp cấu hình mẫu VieNeu-TTS / Gradio (cổng mặc định 7860).";
+    }
+
+    private void BtnPresetF5Tts_Click(object sender, RoutedEventArgs e)
+    {
+        SelectLocalTtsProtocol("F5Tts");
+        TxtLocalTtsUrl.Text = "http://127.0.0.1:8000/tts";
+        TxtLocalTtsModel.Text = "f5-tts";
+        TxtLocalTtsVoice.Text = string.Empty;
+        TxtLocalTtsTestStatus.Text = "Đã áp cấu hình mẫu F5-TTS (cần chọn file giọng mẫu và lời thoại mẫu).";
+    }
+
+    private void BtnBrowseRefAudio_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Chọn file âm thanh giọng mẫu (5–15 giây, rõ tiếng)",
+            Filter = "Audio Files|*.wav;*.mp3;*.flac;*.m4a|All Files|*.*"
+        };
+        if (dlg.ShowDialog(this) == true)
+            TxtLocalTtsRefAudio.Text = dlg.FileName;
+    }
+
+    private void BtnClearRefAudio_Click(object sender, RoutedEventArgs e)
+    {
+        TxtLocalTtsRefAudio.Text = string.Empty;
+        TxtLocalTtsRefText.Text = string.Empty;
+    }
+
+    private void StopTtsPreview()
+    {
+        try
+        {
+            _ttsPreviewPlayer.Stop();
+            _ttsPreviewPlayer.Close();
+        }
+        catch { }
+    }
+
+    private void BtnStopTestTts_Click(object sender, RoutedEventArgs e)
+    {
+        StopTtsPreview();
+        TxtLocalTtsTestStatus.Text = "Đã dừng phát thử.";
+    }
+
+    private async void BtnTestLocalTts_Click(object sender, RoutedEventArgs e)
+    {
+        StopTtsPreview();
+        BtnTestLocalTts.IsEnabled = false;
+        TxtLocalTtsTestStatus.Text = "Đang gửi câu mẫu tới Local TTS server...";
+
+        try
+        {
+            var probeConfig = new AppConfig
+            {
+                LocalTtsProtocol = (CmbLocalTtsProtocol.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "OpenAiCompatible",
+                LocalTtsEndpoint = TxtLocalTtsUrl.Text.Trim(),
+                LocalTtsApiKey = TxtLocalTtsKey.Text.Trim(),
+                LocalTtsModel = TxtLocalTtsModel.Text.Trim(),
+                LocalTtsVoice = TxtLocalTtsVoice.Text.Trim(),
+                LocalTtsRefAudioPath = TxtLocalTtsRefAudio.Text.Trim(),
+                LocalTtsRefText = TxtLocalTtsRefText.Text.Trim()
+            };
+
+            var tempAudio = Path.Combine(
+                Path.GetTempPath(),
+                $"dubstudio_local_tts_test_{DateTime.Now:HHmmssfff}.wav");
+
+            const string sampleText = "Xin chào, đây là giọng đọc thử nghiệm từ máy chủ Local TTS trên DubStudio.";
+            await LocalTtsClient.SynthesizeToFileAsync(probeConfig, sampleText, probeConfig.LocalTtsVoice, tempAudio);
+
+            _ttsPreviewPlayer.Open(new Uri(tempAudio));
+            _ttsPreviewPlayer.Play();
+
+            var kb = Math.Round(new FileInfo(tempAudio).Length / 1024.0, 1);
+            TxtLocalTtsTestStatus.Text = $"✓ Kết nối thành công ({kb} KB) — đang phát thử!";
+            TxtStatusFooter.Text = "Local TTS phản hồi tốt và đã phát âm thanh mẫu.";
+        }
+        catch (Exception ex)
+        {
+            TxtLocalTtsTestStatus.Text = "✗ Không kết nối được Local TTS.";
+            MessageBox.Show(ex.Message, "Lỗi kiểm tra Local TTS", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            BtnTestLocalTts.IsEnabled = true;
+        }
     }
 
     // =========================================================================
@@ -525,6 +662,12 @@ public partial class SettingsWindow : Window
         Config.TtsProviderType = (CmbTtsProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "EdgeCli";
         Config.LocalTtsEndpoint = TxtLocalTtsUrl.Text.Trim();
         Config.LocalTtsApiKey = TxtLocalTtsKey.Text.Trim();
+        Config.LocalTtsProtocol = (CmbLocalTtsProtocol.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "OpenAiCompatible";
+        Config.LocalTtsModel = TxtLocalTtsModel.Text.Trim();
+        Config.LocalTtsVoice = TxtLocalTtsVoice.Text.Trim();
+        Config.LocalTtsRefAudioPath = TxtLocalTtsRefAudio.Text.Trim();
+        Config.LocalTtsRefText = TxtLocalTtsRefText.Text.Trim();
+        StopTtsPreview();
 
         DialogResult = true;
         Close();

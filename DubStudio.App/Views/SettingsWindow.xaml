@@ -180,21 +180,99 @@
                                 <ComboBoxItem Content="Local AI HTTP (Fish Speech / VieNeu-TTS / F5-TTS / OpenAI)" Tag="LocalHttp"/>
                             </ComboBox>
 
-                            <Grid x:Name="PanelLocalTts" Visibility="Collapsed">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="1.5*"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="Local TTS Endpoint URL" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtLocalTtsUrl"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="Local TTS API Key (nếu có)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtLocalTtsKey"/>
-                                </StackPanel>
-                            </Grid>
+                            <StackPanel x:Name="PanelLocalTts" Visibility="Collapsed" Margin="0,0,0,8">
+                                <!-- Chuẩn giao thức + 4 Preset điền nhanh -->
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock Text="Chuẩn kết nối Local TTS" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                                        <Button Content="OpenAI" Click="BtnPresetLocalOpenAi_Click" FontSize="10.5" Padding="7,2" Margin="0,0,4,0"/>
+                                        <Button Content="Fish Speech" Click="BtnPresetFishSpeech_Click" FontSize="10.5" Padding="7,2" Margin="0,0,4,0"/>
+                                        <Button Content="VieNeu-TTS" Click="BtnPresetVieNeu_Click" FontSize="10.5" Padding="7,2" Margin="0,0,4,0"/>
+                                        <Button Content="F5-TTS" Click="BtnPresetF5Tts_Click" FontSize="10.5" Padding="7,2"/>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <ComboBox x:Name="CmbLocalTtsProtocol" Margin="0,0,0,10">
+                                    <ComboBoxItem Tag="OpenAiCompatible" Content="OpenAI-Compatible (/v1/audio/speech)"/>
+                                    <ComboBoxItem Tag="FishSpeech" Content="Fish Speech API Server (/v1/tts)"/>
+                                    <ComboBoxItem Tag="VieNeuGradio" Content="VieNeu-TTS / Gradio API"/>
+                                    <ComboBoxItem Tag="F5Tts" Content="F5-TTS HTTP Server (multipart)"/>
+                                </ComboBox>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Local TTS Endpoint URL" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtLocalTtsUrl"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="API Key / Token (nếu có)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtLocalTtsKey"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Model / Tên API Gradio" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtLocalTtsModel" ToolTip="OpenAI: tts-1 · Gradio: synthesize hoặc tên fn"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Voice ID / Reference ID" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtLocalTtsVoice" ToolTip="Tên giọng mặc định hoặc reference_id trên Fish Speech"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="File giọng mẫu clone (tùy chọn — Fish Speech / VieNeu-TTS / F5-TTS)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" x:Name="TxtLocalTtsRefAudio"/>
+                                    <Button Grid.Column="2" Content="Chọn file..." Click="BtnBrowseRefAudio_Click" Padding="10,4"/>
+                                    <Button Grid.Column="4" Content="Xóa" Click="BtnClearRefAudio_Click" Padding="8,4"/>
+                                </Grid>
+
+                                <TextBlock Text="Lời thoại file giọng mẫu (Reference Text)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBox x:Name="TxtLocalTtsRefText" Margin="0,0,0,10" ToolTip="Gõ chính xác câu nói có trong file giọng mẫu"/>
+
+                                <!-- Nút Nghe thử & Kiểm tra kết nối -->
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                        <Button x:Name="BtnTestLocalTts"
+                                                Content="▶ Nghe thử kết nối"
+                                                Click="BtnTestLocalTts_Click"
+                                                Background="#252116"
+                                                BorderBrush="#7A5E22"
+                                                Foreground="#F5D06B"
+                                                Padding="12,5"
+                                                Margin="0,0,6,0"/>
+                                        <Button x:Name="BtnStopTestTts"
+                                                Content="⏹ Dừng"
+                                                Click="BtnStopTestTts_Click"
+                                                Padding="9,5"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="TxtLocalTtsTestStatus"
+                                               Text="Nhấn Nghe thử để kiểm tra server Local TTS."
+                                               FontSize="11"
+                                               Foreground="#A1A1AA"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </StackPanel>
 
                             <Border Background="#141418" CornerRadius="6" Padding="10,7" Margin="0,4,0,0">
                                 <TextBlock x:Name="TxtFfmpegStatus" Text="FFmpeg: Đang kiểm tra..." FontSize="11.5" Foreground="#A1A1AA" TextWrapping="Wrap"/>
