@@ -16,6 +16,7 @@ using Microsoft.Win32;
 using DubStudio.Engines.Media;
 using FlyleafLib;
 using FlyleafLib.MediaPlayer;
+using System.Text.Json;
 
 namespace DubStudio.App;
 
@@ -43,6 +44,13 @@ public partial class MainWindow : Window
     private Point _panStartPoint;
     private int _panStartX;
     private int _panStartY;
+    private VideoClipItem? _selectedVideoClip;
+    private bool _syncSubWithVideo = true;
+    private bool _autoRippleEdit = true;
+    private bool _origTrackMuted;
+    private double _lastPlaybackTimelineSec;
+    private readonly Stack<string> _undoStack = new();
+    private readonly Stack<string> _redoStack = new();
     
 
     public MainWindow()
@@ -61,12 +69,32 @@ public partial class MainWindow : Window
         TimelineCtrl.SegmentSelected += TimelineCtrl_SegmentSelected;
         TimelineCtrl.SegmentTimingChanged += TimelineCtrl_SegmentTimingChanged;
         TimelineCtrl.SegmentActionRequested += TimelineCtrl_SegmentActionRequested;
-        TimelineCtrl.VideoTrimChanged += TimelineCtrl_VideoTrimChanged;
+        TimelineCtrl.VideoClipSelected += (s, clip) =>
+        {
+            _selectedVideoClip = clip;
+            if (clip != null)
+            {
+                _syncingSelection = true;
+                ListSegments.SelectedItem = null;
+                _syncingSelection = false;
+            }
+            UpdateSelectedElementBar();
+        };
+        TimelineCtrl.RazorSplitAtRequested += (s, sec) => SplitSelectedVideoClipAtPlayhead();
+        TimelineCtrl.VideoClipReordered += TimelineCtrl_VideoClipReordered;
+        TimelineCtrl.VideoClipChanged += TimelineCtrl_VideoClipChanged;
+        TimelineCtrl.VideoClipActionRequested += TimelineCtrl_VideoClipActionRequested;
+        TimelineCtrl.DubAudioToggled += (s, on) =>
+        {
+            if (!on) StopAudioPreview();
+            TxtMiniStatus.Text = on ? "•  Đã bật track thuyết minh" : "•  Đã tắt track thuyết minh";
+        };
         TimelineCtrl.SubtitleTrackToggled += (s, on) => { _activeStyle.IsVisible = on; ChkShowLiveSub.IsChecked = on; ToolText.IsChecked = on; UpdateLiveSubtitle(TimelineCtrl.CurrentTime); };
         TimelineCtrl.BlurTrackToggled += (s, on) => ToggleBlurOverlay(on);
         TimelineCtrl.OriginalAudioToggled += (s, on) =>
         {
-            if (_flyleafPlayer != null) _flyleafPlayer.Audio.Mute = !on;
+            _origTrackMuted = !on;
+            if (_flyleafPlayer != null) _flyleafPlayer.Audio.Mute = _origTrackMuted;
         };
 
         ApplySubtitleStyleToOverlay();
@@ -101,7 +129,7 @@ public partial class MainWindow : Window
         bool isShift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
         bool isTyping = Keyboard.FocusedElement is TextBoxBase or PasswordBox;
 
-        // Ctrl+S: lưu nhanh dự án ngay cả khi đang gõ trong ô phụ đề
+        // Ctrl+S: lưu nhanh dự án
         if (isCtrl && e.Key == Key.S)
         {
             if (_currentProject != null)
@@ -114,7 +142,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Ctrl+F: chuyển sang tab Phụ đề và focus ô tìm kiếm
+        // Ctrl+F: tìm phụ đề
         if (isCtrl && e.Key == Key.F)
         {
             TabBtnSubtitles.IsChecked = true;
@@ -126,19 +154,40 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Esc: rời khỏi ô nhập liệu để dùng phím tắt phát video
-        if (e.Key == Key.Escape && isTyping)
+        // Esc: rời khỏi ô gõ chữ hoặc thoát chế độ Dao cắt về Con trỏ
+        if (e.Key == Key.Escape)
         {
-            Keyboard.ClearFocus();
-            FocusManager.SetFocusedElement(this, this);
+            if (isTyping)
+            {
+                Keyboard.ClearFocus();
+                FocusManager.SetFocusedElement(this, this);
+            }
+            else if (TimelineCtrl.IsRazorMode)
+            {
+                SetTimelineRazorMode(false);
+            }
             e.Handled = true;
             return;
         }
 
-        if (isTyping)
-            return;
+        if (isTyping) return;
 
-        // Space: phát / tạm dừng video
+        // Ctrl+Z / Ctrl+Y: Hoàn tác & Làm lại thao tác Timeline
+        if (isCtrl && e.Key == Key.Z && !_isBusy)
+        {
+            if (isShift) RedoTimelineEdit();
+            else UndoTimelineEdit();
+            e.Handled = true;
+            return;
+        }
+        if (isCtrl && e.Key == Key.Y && !_isBusy)
+        {
+            RedoTimelineEdit();
+            e.Handled = true;
+            return;
+        }
+
+        // Space: Phát / Tạm dừng
         if (e.Key == Key.Space && _hasVideoLoaded && _flyleafPlayer != null)
         {
             if (_isPlaying) PauseVideo();
@@ -147,49 +196,86 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Left / Right: tua ±1s (giữ Shift ±5s, giữ Ctrl nhích từng frame)
+        // A / B: chuyển nhanh giữa chế độ Chọn (A) và Dao cắt (B) như CapCut
+        if (!isCtrl && e.Key == Key.A) { SetTimelineRazorMode(false); e.Handled = true; return; }
+        if (!isCtrl && e.Key == Key.B) { SetTimelineRazorMode(true); e.Handled = true; return; }
+
+        // Ctrl+B / Ctrl+K: Tách thành phần đang chọn tại Playhead (Ctrl+Shift+B: tách tất cả)
+        if (isCtrl && (e.Key == Key.B || e.Key == Key.K) && !_isBusy && _currentProject != null)
+        {
+            if (isShift) BtnTimelineSplitAll_Click(this, new RoutedEventArgs());
+            else BtnTimelineSplit_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        // Q / W: Cắt bỏ phần bên trái / phải Playhead trên đoạn video đang chọn
+        if (!isCtrl && e.Key == Key.Q && !_isBusy && _currentProject != null)
+        {
+            TrimSelectedVideoClipLeft();
+            e.Handled = true;
+            return;
+        }
+        if (!isCtrl && e.Key == Key.W && !_isBusy && _currentProject != null)
+        {
+            TrimSelectedVideoClipRight();
+            e.Handled = true;
+            return;
+        }
+
+        // Ctrl+D: Nhân đôi đoạn video đang chọn
+        if (isCtrl && e.Key == Key.D && !_isBusy && _currentProject != null)
+        {
+            DuplicateSelectedVideoClip();
+            e.Handled = true;
+            return;
+        }
+
+        // F: Lật ngang đoạn video | M: Tắt/bật tiếng đoạn video | N: Bật/tắt Snap nam châm
+        if (!isCtrl && e.Key == Key.F && !_isBusy && _currentProject != null)
+        {
+            ToggleFlipSelectedVideoClip();
+            e.Handled = true;
+            return;
+        }
+        if (!isCtrl && e.Key == Key.M && !_isBusy && _currentProject != null)
+        {
+            BtnQuickClipMute_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+        if (!isCtrl && e.Key == Key.N)
+        {
+            BtnToggleSnap.IsChecked = !(BtnToggleSnap.IsChecked == true);
+            BtnToggleSnap_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        // Left / Right: tua ±1s (Shift ±5s, Ctrl nhích từng frame)
         if ((e.Key == Key.Left || e.Key == Key.Right) && _currentProject != null && _hasVideoLoaded)
         {
             double step = isCtrl
                 ? 1.0 / Math.Max(1.0, _currentProject.VideoFps)
                 : (isShift ? 5.0 : 1.0);
-            double delta = (e.Key == Key.Right ? 1 : -1) * step;
-            SeekRelativeSeconds(delta);
+            SeekRelativeSeconds((e.Key == Key.Right ? 1 : -1) * step);
             e.Handled = true;
             return;
         }
 
-        // Home / End: về đầu hoặc cuối Timeline
-        if (e.Key == Key.Home && _currentProject != null && _hasVideoLoaded)
-        {
-            SeekVideoTo(0);
-            e.Handled = true;
-            return;
-        }
+        // Home / End: về đầu hoặc cuối bản dựng
+        if (e.Key == Key.Home && _currentProject != null && _hasVideoLoaded) { SeekVideoTo(0); e.Handled = true; return; }
+        if (e.Key == Key.End && _currentProject != null && _hasVideoLoaded) { SeekVideoTo(Math.Max(0, GetEditedTotalDuration() - 0.1)); e.Handled = true; return; }
 
-        if (e.Key == Key.End && _currentProject != null && _hasVideoLoaded)
-        {
-            SeekVideoTo(Math.Max(0, _currentProject.VideoDuration - 0.1));
-            e.Handled = true;
-            return;
-        }
-
-        // [ và ]: gán nhanh Start / End của câu đang chọn theo vị trí kim Playhead
+        // [ và ]: đặt nhanh Start / End cho câu phụ đề đang chọn
         if ((e.Key == Key.OemOpenBrackets || e.Key == Key.OemCloseBrackets)
             && _currentProject != null && !_isBusy
             && ListSegments.SelectedItem is SegmentItem activeSeg)
         {
+            PushUndoSnapshot();
             double t = Math.Round(TimelineCtrl.CurrentTime, 3);
-            if (e.Key == Key.OemOpenBrackets && t < activeSeg.End - 0.2)
-            {
-                activeSeg.Start = t;
-                TxtMiniStatus.Text = $"•  Đã đặt điểm đầu câu #{activeSeg.Id} tại {t:0.00}s";
-            }
-            else if (e.Key == Key.OemCloseBrackets && t > activeSeg.Start + 0.2)
-            {
-                activeSeg.End = t;
-                TxtMiniStatus.Text = $"•  Đã đặt điểm cuối câu #{activeSeg.Id} tại {t:0.00}s";
-            }
+            if (e.Key == Key.OemOpenBrackets && t < activeSeg.End - 0.2) activeSeg.Start = t;
+            else if (e.Key == Key.OemCloseBrackets && t > activeSeg.Start + 0.2) activeSeg.End = t;
 
             _workspaceService.SaveProject(_currentProject);
             TimelineCtrl.LoadProject(_currentProject, activeSeg.Id);
@@ -198,18 +284,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Delete: xóa câu đang chọn trên Timeline
-        if (e.Key == Key.Delete && !_isBusy && ListSegments.SelectedItem is SegmentItem)
+        // Delete / Backspace: xóa đúng thành phần đang chọn (phụ đề hoặc đoạn video)
+        if ((e.Key == Key.Delete || e.Key == Key.Back) && !_isBusy && _currentProject != null)
         {
-            BtnDeleteSegment_Click(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
-        }
-
-        // Ctrl+K: tách câu tại vị trí kim Playhead
-        if (isCtrl && e.Key == Key.K && !_isBusy)
-        {
-            BtnSplitSegment_Click(this, new RoutedEventArgs());
+            BtnTimelineDelete_Click(this, new RoutedEventArgs());
             e.Handled = true;
         }
     }
@@ -1206,21 +1284,35 @@ public partial class MainWindow : Window
         try { _flyleafPlayer?.Pause(); } catch { }
         IconPlayPause.Data = (Geometry)FindResource("IconPlay");
     }
+    private double GetEditedTotalDuration()
+    {
+        if (_currentProject == null) return 0;
+        _currentProject.EnsureVideoClipsInitialized();
+        return _currentProject.VideoClips.Count > 0
+            ? _currentProject.VideoClips.Max(c => c.TimelineEnd)
+            : _currentProject.VideoDuration;
+    }
+
+    private VideoClipItem? FindClipAtTimeline(double timelineSec)
+    {
+        if (_currentProject == null) return null;
+        _currentProject.EnsureVideoClipsInitialized();
+        return _currentProject.VideoClips
+            .OrderBy(c => c.TimelineStart)
+            .FirstOrDefault(c => timelineSec >= c.TimelineStart - 0.02 && timelineSec <= c.TimelineEnd + 0.02)
+            ?? _currentProject.VideoClips.OrderBy(c => c.TimelineStart).FirstOrDefault();
+    }
 
     private void PlayVideo()
     {
         if (_flyleafPlayer == null || _currentProject == null || !_hasVideoLoaded) return;
 
         StopAudioPreview();
-        if (_flyleafPlayer.Status == Status.Ended)
-            _flyleafPlayer.Seek(0);
-
-        double trimEnd = _currentProject.TrimEnd > _currentProject.TrimStart
-            ? _currentProject.TrimEnd
-            : _currentProject.VideoDuration;
-
-        if (TimelineCtrl.CurrentTime < _currentProject.TrimStart || TimelineCtrl.CurrentTime >= trimEnd - 0.05)
-            SeekVideoTo(_currentProject.TrimStart);
+        double totalDur = GetEditedTotalDuration();
+        if (TimelineCtrl.CurrentTime >= totalDur - 0.05)
+            SeekVideoTo(0);
+        else
+            SeekVideoTo(TimelineCtrl.CurrentTime);
 
         _flyleafPlayer.Speed = Math.Round(SliderPlaySpeed.Value, 1);
         _flyleafPlayer.Play();
@@ -1239,28 +1331,54 @@ public partial class MainWindow : Window
             return;
         }
 
-        var pos = Math.Max(0, TimeSpan.FromTicks(_flyleafPlayer.CurTime).TotalSeconds);
+        double sourcePos = Math.Max(0, TimeSpan.FromTicks(_flyleafPlayer.CurTime).TotalSeconds);
+        var ordered = _currentProject.VideoClips.OrderBy(c => c.TimelineStart).ToList();
+        if (ordered.Count == 0) return;
 
-        double trimEnd = _currentProject.TrimEnd > _currentProject.TrimStart
-            ? _currentProject.TrimEnd
-            : _currentProject.VideoDuration;
+        // Tìm đoạn clip đang phát ứng với mốc nguồn hiện tại
+        var activeClip = ordered.FirstOrDefault(c =>
+            _lastPlaybackTimelineSec >= c.TimelineStart - 0.08 &&
+            _lastPlaybackTimelineSec <= c.TimelineEnd + 0.08)
+            ?? ordered.FirstOrDefault(c => sourcePos >= c.SourceStart - 0.1 && sourcePos <= c.SourceEnd + 0.1)
+            ?? ordered[0];
 
-        if (pos >= trimEnd)
+        _flyleafPlayer.Audio.Mute = _origTrackMuted || activeClip.IsMuted;
+
+        // Khi chạy chạm cuối đoạn clip hiện tại -> tự nhảy sang đoạn kế tiếp hoặc dừng
+        if (sourcePos >= activeClip.SourceEnd - 0.04)
         {
+            int idx = ordered.IndexOf(activeClip);
+            if (idx + 1 < ordered.Count)
+            {
+                var nextClip = ordered[idx + 1];
+                _lastPlaybackTimelineSec = nextClip.TimelineStart;
+                TimelineCtrl.CurrentTime = nextClip.TimelineStart;
+                UpdateTimecodeDisplay(nextClip.TimelineStart);
+                UpdateLiveSubtitle(nextClip.TimelineStart);
+                _flyleafPlayer.Seek((int)Math.Round(nextClip.SourceStart * 1000.0));
+                return;
+            }
+
             PauseVideo();
-            TimelineCtrl.CurrentTime = trimEnd;
-            UpdateTimecodeDisplay(trimEnd);
+            double endDur = GetEditedTotalDuration();
+            _lastPlaybackTimelineSec = endDur;
+            TimelineCtrl.CurrentTime = endDur;
+            UpdateTimecodeDisplay(endDur);
             return;
         }
 
-        TimelineCtrl.CurrentTime = pos;
-        UpdateTimecodeDisplay(pos);
-        UpdateLiveSubtitle(pos);
+        double timelinePos = activeClip.TimelineStart + Math.Max(0, sourcePos - activeClip.SourceStart) / Math.Max(0.25, activeClip.Speed);
+        timelinePos = Math.Clamp(timelinePos, activeClip.TimelineStart, activeClip.TimelineEnd);
+        _lastPlaybackTimelineSec = timelinePos;
+
+        TimelineCtrl.CurrentTime = timelinePos;
+        UpdateTimecodeDisplay(timelinePos);
+        UpdateLiveSubtitle(timelinePos);
     }
 
     private void UpdateTimecodeDisplay(double currentSec)
     {
-        var totalSec = _currentProject?.VideoDuration ?? 0;
+        var totalSec = GetEditedTotalDuration();
         TxtCurrentTime.Text = TimeSpan.FromSeconds(Math.Max(0, currentSec)).ToString(@"mm\:ss\.ff");
         TxtTotalTime.Text = TimeSpan.FromSeconds(Math.Max(0, totalSec)).ToString(@"mm\:ss\.ff");
     }
@@ -1393,13 +1511,26 @@ public partial class MainWindow : Window
     private void SeekVideoTo(double seconds)
     {
         if (_currentProject == null || _flyleafPlayer == null || !_hasVideoLoaded) return;
-        double clamped = Math.Clamp(seconds, 0, Math.Max(0, _currentProject.VideoDuration));
+        double totalDur = GetEditedTotalDuration();
+        double clamped = Math.Clamp(seconds, 0, Math.Max(0, totalDur));
 
+        _lastPlaybackTimelineSec = clamped;
         TimelineCtrl.CurrentTime = clamped;
         UpdateTimecodeDisplay(clamped);
         UpdateLiveSubtitle(clamped);
 
-        _flyleafPlayer.Seek((int)Math.Round(clamped * 1000.0));
+        var clip = FindClipAtTimeline(clamped);
+        if (clip != null)
+        {
+            double sourceSec = clip.SourceStart + Math.Max(0, clamped - clip.TimelineStart) * Math.Max(0.25, clip.Speed);
+            sourceSec = Math.Clamp(sourceSec, clip.SourceStart, clip.SourceEnd);
+            _flyleafPlayer.Audio.Mute = _origTrackMuted || clip.IsMuted;
+            _flyleafPlayer.Seek((int)Math.Round(sourceSec * 1000.0));
+        }
+        else
+        {
+            _flyleafPlayer.Seek((int)Math.Round(clamped * 1000.0));
+        }
     }
 
     private void BtnTogglePlay_Click(object sender, RoutedEventArgs e)
@@ -1419,6 +1550,7 @@ public partial class MainWindow : Window
         ListSegments.SelectedItem = seg;
         ListSegments.ScrollIntoView(seg);
         _syncingSelection = false;
+        _selectedVideoClip = null; UpdateSelectedElementBar();
     }
     private void TimelineCtrl_SegmentTimingChanged(object? sender, SegmentItem seg)
     {
@@ -1487,6 +1619,26 @@ public partial class MainWindow : Window
             TxtMiniStatus.Text = "•  Đã khôi phục toàn bộ độ dài video gốc";
             return;
         }
+        if (action == "ripple_delete" && seg != null)
+        {
+            double removedDur = Math.Max(0, seg.End - seg.Start);
+            double removedStart = seg.Start;
+            _currentProject.Segments.Remove(seg);
+
+            if (removedDur > 0.001)
+            {
+                foreach (var later in _currentProject.Segments.Where(x => x.Start >= removedStart - 0.01))
+                {
+                    later.Start = Math.Round(Math.Max(0, later.Start - removedDur), 3);
+                    later.End = Math.Round(Math.Max(later.Start + 0.25, later.End - removedDur), 3);
+                }
+            }
+
+            _workspaceService.SaveProject(_currentProject);
+            BindSegmentsToUi();
+            TxtMiniStatus.Text = $"•  Đã xóa & dồn sát câu #{seg.Id} ({removedDur:0.00}s)";
+            return;
+        }
 
         if (seg == null) return;
 
@@ -1551,11 +1703,498 @@ public partial class MainWindow : Window
             e.Handled = true;
         }
     }
-    private void TimelineCtrl_VideoTrimChanged(object? sender, (double TrimStart, double TrimEnd) e)
+    // =========================================================================
+    // THAO TÁC ĐOẠN VIDEO TRÊN TIMELINE (SPLIT, TRIM L/R, DUPLICATE, FLIP, MERGE, RIPPLE)
+    // =========================================================================
+    private VideoClipItem? GetActiveVideoClip()
+    {
+        if (_currentProject == null) return null;
+        _currentProject.EnsureVideoClipsInitialized();
+
+        if (_selectedVideoClip != null && _currentProject.VideoClips.Any(c => c.Id == _selectedVideoClip.Id))
+            return _selectedVideoClip;
+
+        int id = TimelineCtrl.SelectedVideoClipId;
+        return _currentProject.VideoClips.FirstOrDefault(c => c.Id == id)
+            ?? FindClipAtTimeline(TimelineCtrl.CurrentTime);
+    }
+
+    private void RepackVideoClips(bool forceRipple = false)
     {
         if (_currentProject == null) return;
+        var ordered = _currentProject.VideoClips.OrderBy(c => c.TimelineStart).ThenBy(c => c.Id).ToList();
+
+        if (_autoRippleEdit || forceRipple)
+        {
+            double cursor = 0;
+            foreach (var c in ordered)
+            {
+                c.TimelineStart = Math.Round(cursor, 3);
+                cursor += c.Duration;
+            }
+        }
+
+        // Đồng bộ ngược TrimStart/TrimEnd khi chỉ còn 1 clip
+        if (ordered.Count == 1)
+        {
+            _currentProject.TrimStart = ordered[0].SourceStart;
+            _currentProject.TrimEnd = ordered[0].SourceEnd;
+        }
+        else
+        {
+            _currentProject.TrimStart = 0;
+            _currentProject.TrimEnd = 0;
+        }
+
+        _currentProject.VideoClips = ordered;
         _workspaceService.SaveProject(_currentProject);
-        TxtMiniStatus.Text = $"•  Đã cắt video: {e.TrimStart:0.00}s → {e.TrimEnd:0.00}s (còn {e.TrimEnd - e.TrimStart:0.00}s)";
+        TimelineCtrl.LoadProject(_currentProject, selectedClipId: _selectedVideoClip?.Id ?? ordered.FirstOrDefault()?.Id ?? -1);
+        UpdateTimecodeDisplay(TimelineCtrl.CurrentTime);
+        UpdateSelectedElementBar();
+    }
+
+    private void ShiftSubtitlesForRemovedRange(double cutStart, double cutEnd)
+    {
+        if (!_syncSubWithVideo || _currentProject == null) return;
+        double removed = cutEnd - cutStart;
+        if (removed <= 0.005) return;
+
+        var toRemove = new List<SegmentItem>();
+        foreach (var s in _currentProject.Segments)
+        {
+            if (s.End <= cutStart) continue;
+            if (s.Start >= cutStart && s.End <= cutEnd)
+            {
+                toRemove.Add(s);
+            }
+            else if (s.Start >= cutEnd)
+            {
+                s.Start = Math.Round(Math.Max(0, s.Start - removed), 3);
+                s.End = Math.Round(Math.Max(s.Start + 0.25, s.End - removed), 3);
+            }
+            else if (s.Start < cutStart && s.End > cutStart)
+            {
+                s.End = Math.Round(Math.Max(s.Start + 0.25, cutStart), 3);
+            }
+        }
+        foreach (var r in toRemove) _currentProject.Segments.Remove(r);
+        ListSegments.Items.Refresh();
+    }
+
+    private void TimelineCtrl_VideoClipChanged(object? sender, VideoClipItem clip)
+    {
+        _selectedVideoClip = clip;
+        RepackVideoClips();
+        TxtMiniStatus.Text = $"•  Đã chỉnh đoạn #{clip.Id}: nguồn {clip.SourceStart:0.00}s → {clip.SourceEnd:0.00}s (dài {clip.Duration:0.00}s)";
+    }
+
+    private void TimelineCtrl_VideoClipActionRequested(object? sender, (VideoClipItem Clip, string Action) e)
+    {
+        if (_currentProject == null || _isBusy) return;
+        _selectedVideoClip = e.Clip;
+        TimelineCtrl.SelectVideoClip(e.Clip.Id);
+
+        switch (e.Action)
+        {
+            case "split_clip": SplitSelectedVideoClipAtPlayhead(); break;
+            case "trim_left": TrimSelectedVideoClipLeft(); break;
+            case "trim_right": TrimSelectedVideoClipRight(); break;
+            case "duplicate_clip": DuplicateSelectedVideoClip(); break;
+            case "flip_clip": ToggleFlipSelectedVideoClip(); break;
+            case "mute_clip":
+                e.Clip.IsMuted = !e.Clip.IsMuted;
+                RepackVideoClips(forceRipple: false);
+                TxtMiniStatus.Text = e.Clip.IsMuted ? $"•  Đã tắt tiếng đoạn video #{e.Clip.Id}" : $"•  Đã bật lại tiếng đoạn video #{e.Clip.Id}";
+                break;
+            case "merge_clip": MergeSelectedVideoClipWithNext(); break;
+            case "delete_clip": DeleteSelectedVideoClip(); break;
+            case "reset_clips":
+                _currentProject.VideoClips.Clear();
+                _currentProject.TrimStart = 0;
+                _currentProject.TrimEnd = 0;
+                _currentProject.EnsureVideoClipsInitialized();
+                _selectedVideoClip = _currentProject.VideoClips.FirstOrDefault();
+                RepackVideoClips(forceRipple: true);
+                TxtMiniStatus.Text = "•  Đã khôi phục toàn bộ đoạn video gốc";
+                break;
+        }
+    }
+
+    private void SplitSelectedVideoClipAtPlayhead()
+    {
+        PushUndoSnapshot();
+        if (_currentProject == null) return;
+        double t = TimelineCtrl.CurrentTime;
+        var clip = _currentProject.VideoClips.FirstOrDefault(c => t > c.TimelineStart + 0.3 && t < c.TimelineEnd - 0.3);
+        if (clip == null)
+        {
+            TxtMiniStatus.Text = "•  Đặt kim Playhead vào giữa một đoạn video để tách.";
+            return;
+        }
+
+        double splitSrc = Math.Round(clip.SourceStart + (t - clip.TimelineStart) * clip.Speed, 3);
+        int nextId = _currentProject.VideoClips.Max(c => c.Id) + 1;
+        var second = new VideoClipItem
+        {
+            Id = nextId,
+            Label = clip.Label,
+            SourceStart = splitSrc,
+            SourceEnd = clip.SourceEnd,
+            TimelineStart = Math.Round(t, 3),
+            Speed = clip.Speed,
+            IsFlippedH = clip.IsFlippedH,
+            IsMuted = clip.IsMuted
+        };
+
+        clip.SourceEnd = splitSrc;
+        int idx = _currentProject.VideoClips.IndexOf(clip);
+        _currentProject.VideoClips.Insert(idx + 1, second);
+        _selectedVideoClip = second;
+        RepackVideoClips(forceRipple: true);
+        TxtMiniStatus.Text = $"•  Đã tách video tại {t:0.00}s thành đoạn #{clip.Id} và #{second.Id}";
+    }
+
+    private void TrimSelectedVideoClipLeft()
+    {
+        PushUndoSnapshot();
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        double t = TimelineCtrl.CurrentTime;
+        if (t <= clip.TimelineStart + 0.1 || t >= clip.TimelineEnd - 0.3)
+        {
+            TxtMiniStatus.Text = "•  Đặt kim Playhead bên trong đoạn video để cắt phần bên trái.";
+            return;
+        }
+
+        double cutStart = clip.TimelineStart;
+        double newSrcStart = Math.Round(clip.SourceStart + (t - clip.TimelineStart) * clip.Speed, 3);
+        clip.SourceStart = newSrcStart;
+        if (_autoRippleEdit) ShiftSubtitlesForRemovedRange(cutStart, t);
+
+        RepackVideoClips();
+        SeekVideoTo(clip.TimelineStart);
+        TxtMiniStatus.Text = $"•  Đã cắt bỏ phần bên trái Playhead của đoạn #{clip.Id}";
+    }
+
+    private void TrimSelectedVideoClipRight()
+    {
+        PushUndoSnapshot();
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        double t = TimelineCtrl.CurrentTime;
+        if (t <= clip.TimelineStart + 0.3 || t >= clip.TimelineEnd - 0.1)
+        {
+            TxtMiniStatus.Text = "•  Đặt kim Playhead bên trong đoạn video để cắt phần bên phải.";
+            return;
+        }
+
+        double oldEnd = clip.TimelineEnd;
+        double newSrcEnd = Math.Round(clip.SourceStart + (t - clip.TimelineStart) * clip.Speed, 3);
+        clip.SourceEnd = newSrcEnd;
+        if (_autoRippleEdit) ShiftSubtitlesForRemovedRange(t, oldEnd);
+
+        RepackVideoClips();
+        TxtMiniStatus.Text = $"•  Đã cắt bỏ phần bên phải Playhead của đoạn #{clip.Id}";
+    }
+
+    private void DuplicateSelectedVideoClip()
+    {
+        PushUndoSnapshot();
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        int nextId = _currentProject.VideoClips.Max(c => c.Id) + 1;
+        var clone = new VideoClipItem
+        {
+            Id = nextId,
+            Label = $"{clip.Label} (Copy)",
+            SourceStart = clip.SourceStart,
+            SourceEnd = clip.SourceEnd,
+            TimelineStart = clip.TimelineEnd,
+            Speed = clip.Speed,
+            IsFlippedH = clip.IsFlippedH,
+            IsMuted = clip.IsMuted
+        };
+
+        int idx = _currentProject.VideoClips.IndexOf(clip);
+        _currentProject.VideoClips.Insert(idx + 1, clone);
+        _selectedVideoClip = clone;
+        RepackVideoClips(forceRipple: true);
+        TxtMiniStatus.Text = $"•  Đã nhân đôi đoạn #{clip.Id} thành #{clone.Id}";
+    }
+
+    private void ToggleFlipSelectedVideoClip()
+    {
+        PushUndoSnapshot();
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        clip.IsFlippedH = !clip.IsFlippedH;
+        RepackVideoClips(forceRipple: false);
+        TxtMiniStatus.Text = clip.IsFlippedH
+            ? $"•  Đã bật lật ngang (Mirror) cho đoạn #{clip.Id}"
+            : $"•  Đã tắt lật ngang cho đoạn #{clip.Id}";
+    }
+
+    private void MergeSelectedVideoClipWithNext()
+    {
+        PushUndoSnapshot();
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        var ordered = _currentProject.VideoClips.OrderBy(c => c.TimelineStart).ToList();
+        int idx = ordered.IndexOf(clip);
+        if (idx < 0 || idx + 1 >= ordered.Count)
+        {
+            TxtMiniStatus.Text = "•  Không có đoạn video liền kề phía sau để gộp.";
+            return;
+        }
+
+        var next = ordered[idx + 1];
+        clip.SourceStart = Math.Min(clip.SourceStart, next.SourceStart);
+        clip.SourceEnd = Math.Max(clip.SourceEnd, next.SourceEnd);
+        _currentProject.VideoClips.Remove(next);
+        RepackVideoClips(forceRipple: true);
+        TxtMiniStatus.Text = $"•  Đã gộp đoạn #{clip.Id} và #{next.Id} thành 1 đoạn";
+    }
+
+    private void DeleteSelectedVideoClip()
+    {
+        PushUndoSnapshot();
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        if (_currentProject.VideoClips.Count <= 1)
+        {
+            TxtMiniStatus.Text = "•  Không thể xóa đoạn video cuối cùng. Hãy tách thành nhiều đoạn trước.";
+            return;
+        }
+
+        double oldStart = clip.TimelineStart;
+        double oldEnd = clip.TimelineEnd;
+        _currentProject.VideoClips.Remove(clip);
+        if (_autoRippleEdit) ShiftSubtitlesForRemovedRange(oldStart, oldEnd);
+
+        _selectedVideoClip = _currentProject.VideoClips.FirstOrDefault();
+        RepackVideoClips();
+        SeekVideoTo(Math.Min(oldStart, GetEditedTotalDuration()));
+        TxtMiniStatus.Text = $"•  Đã xóa đoạn video #{clip.Id}";
+    }
+
+    // Các sự kiện Click cho bộ nút trên thanh Transport
+    private void BtnTimelineSplit_Click(object sender, RoutedEventArgs e)
+    {
+        if (ListSegments.SelectedItem is SegmentItem)
+            BtnSplitSegment_Click(sender, e);
+        else
+            SplitSelectedVideoClipAtPlayhead();
+    }
+
+    private void BtnTimelineTrimLeft_Click(object sender, RoutedEventArgs e) => TrimSelectedVideoClipLeft();
+    private void BtnTimelineTrimRight_Click(object sender, RoutedEventArgs e) => TrimSelectedVideoClipRight();
+
+    private void BtnTimelineCrop_Click(object sender, RoutedEventArgs e)
+    {
+        ToolCrop.IsChecked = !(ToolCrop.IsChecked == true);
+        TxtMiniStatus.Text = ToolCrop.IsChecked == true
+            ? "•  Chế độ cắt khung hình (Crop): chọn vùng trên video"
+            : "•  Đã thoát chế độ cắt khung hình";
+    }
+
+    private void BtnTimelineDuplicate_Click(object sender, RoutedEventArgs e) => DuplicateSelectedVideoClip();
+    private void BtnTimelineFlipH_Click(object sender, RoutedEventArgs e) => ToggleFlipSelectedVideoClip();
+
+    private void BtnTimelineDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (ListSegments.SelectedItem is SegmentItem)
+            BtnDeleteSegment_Click(sender, e);
+        else
+            DeleteSelectedVideoClip();
+    }
+
+    private void BtnTimelineMerge_Click(object sender, RoutedEventArgs e) => MergeSelectedVideoClipWithNext();
+
+    private void BtnTimelineSplitAll_Click(object sender, RoutedEventArgs e)
+    {
+        SplitSelectedVideoClipAtPlayhead();
+        BtnSplitSegment_Click(sender, e);
+    }
+
+    private void BtnToggleSyncSub_Click(object sender, RoutedEventArgs e)
+    {
+        _syncSubWithVideo = BtnToggleSyncSub.IsChecked == true;
+        TxtMiniStatus.Text = _syncSubWithVideo
+            ? "•  Đã bật đồng bộ phụ đề khi cắt/xóa đoạn video"
+            : "•  Đã tắt đồng bộ phụ đề theo video";
+    }
+
+    private void BtnToggleRipple_Click(object sender, RoutedEventArgs e)
+    {
+        _autoRippleEdit = BtnToggleRipple.IsChecked == true;
+        TxtMiniStatus.Text = _autoRippleEdit
+            ? "•  Đã bật Ripple: tự động dồn sát các đoạn sau khi cắt/xóa"
+            : "•  Đã tắt Ripple: giữ nguyên vị trí các đoạn sau";
+    }
+
+    private void BtnToggleSnap_Click(object sender, RoutedEventArgs e)
+    {
+        TimelineCtrl.IsSnapEnabled = BtnToggleSnap.IsChecked == true;
+        TxtMiniStatus.Text = TimelineCtrl.IsSnapEnabled
+            ? "•  Đã bật Hít nam châm (Snap)"
+            : "•  Đã tắt Hít nam châm (Snap)";
+    }
+    // =========================================================================
+    // THANH PHÍM TẮT DƯỚI TIMELINE, UNDO/REDO & KÉO ĐỔI VỊ TRÍ CLIP
+    // =========================================================================
+    private sealed class TimelineSnapshot
+    {
+        public List<VideoClipItem> VideoClips { get; set; } = new();
+        public System.Collections.ObjectModel.ObservableCollection<SegmentItem> Segments { get; set; } = new();
+    }
+
+    private void PushUndoSnapshot()
+    {
+        if (_currentProject == null) return;
+        var snap = new TimelineSnapshot
+        {
+            VideoClips = _currentProject.VideoClips,
+            Segments = _currentProject.Segments
+        };
+        _undoStack.Push(JsonSerializer.Serialize(snap));
+        _redoStack.Clear();
+    }
+
+    private void ApplyTimelineSnapshot(string json)
+    {
+        if (_currentProject == null) return;
+        var snap = JsonSerializer.Deserialize<TimelineSnapshot>(json);
+        if (snap == null) return;
+
+        _currentProject.VideoClips = snap.VideoClips;
+        _currentProject.Segments = snap.Segments;
+        _selectedVideoClip = _currentProject.VideoClips.FirstOrDefault();
+        _workspaceService.SaveProject(_currentProject);
+        BindSegmentsToUi();
+        UpdateTimecodeDisplay(TimelineCtrl.CurrentTime);
+        UpdateSelectedElementBar();
+    }
+
+    private void UndoTimelineEdit()
+    {
+        if (_currentProject == null || _undoStack.Count == 0)
+        {
+            TxtMiniStatus.Text = "•  Không có thao tác nào để hoàn tác.";
+            return;
+        }
+        var current = JsonSerializer.Serialize(new TimelineSnapshot
+        {
+            VideoClips = _currentProject.VideoClips,
+            Segments = _currentProject.Segments
+        });
+        _redoStack.Push(current);
+        ApplyTimelineSnapshot(_undoStack.Pop());
+        TxtMiniStatus.Text = "•  Đã hoàn tác thao tác Timeline (Ctrl+Z)";
+    }
+
+    private void RedoTimelineEdit()
+    {
+        if (_currentProject == null || _redoStack.Count == 0) return;
+        var current = JsonSerializer.Serialize(new TimelineSnapshot
+        {
+            VideoClips = _currentProject.VideoClips,
+            Segments = _currentProject.Segments
+        });
+        _undoStack.Push(current);
+        ApplyTimelineSnapshot(_redoStack.Pop());
+        TxtMiniStatus.Text = "•  Đã làm lại thao tác Timeline (Ctrl+Y)";
+    }
+
+    private void SetTimelineRazorMode(bool razorOn)
+    {
+        TimelineCtrl.IsRazorMode = razorOn;
+        BtnModeRazor.IsChecked = razorOn;
+        BtnModeSelect.IsChecked = !razorOn;
+        TxtMiniStatus.Text = razorOn
+            ? "•  Chế độ Dao cắt (B): click trực tiếp lên đoạn video để cắt đôi · bấm A hoặc Esc để thoát"
+            : "•  Chế độ Con trỏ chọn (A)";
+    }
+
+    private void UpdateSelectedElementBar()
+    {
+        if (TxtSelectedElementInfo == null || PanelQuickClipActions == null) return;
+
+        if (ListSegments.SelectedItem is SegmentItem seg)
+        {
+            TxtSelectedElementInfo.Text = $"Phụ đề #{seg.Id} · {seg.Start:0.00}s → {seg.End:0.00}s ({seg.SlotDuration:0.00}s)";
+            PanelQuickClipActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var clip = GetActiveVideoClip();
+        if (clip != null)
+        {
+            TxtSelectedElementInfo.Text = $"Đoạn video #{clip.Id} · {clip.Duration:0.00}s";
+            TxtQuickClipSpeed.Text = $"⚡ {clip.Speed:0.00}x";
+            TxtQuickClipMute.Text = clip.IsMuted ? "🔇 Đã tắt" : "🔊 Tiếng";
+            PanelQuickClipActions.Visibility = Visibility.Visible;
+            return;
+        }
+
+        TxtSelectedElementInfo.Text = "Click chọn đoạn video hoặc phụ đề trên Timeline để chỉnh sửa";
+        PanelQuickClipActions.Visibility = Visibility.Collapsed;
+    }
+
+    private void TimelineCtrl_VideoClipReordered(object? sender, (VideoClipItem Clip, int NewIndex) e)
+    {
+        if (_currentProject == null) return;
+        PushUndoSnapshot();
+
+        var ordered = _currentProject.VideoClips.OrderBy(c => c.TimelineStart).ToList();
+        ordered.Remove(e.Clip);
+        int idx = Math.Clamp(e.NewIndex, 0, ordered.Count);
+        ordered.Insert(idx, e.Clip);
+
+        _currentProject.VideoClips = ordered;
+        _selectedVideoClip = e.Clip;
+        RepackVideoClips(forceRipple: true);
+        UpdateSelectedElementBar();
+        TxtMiniStatus.Text = $"•  Đã chuyển đoạn video #{e.Clip.Id} sang vị trí #{idx + 1}";
+    }
+
+    private void BtnModeSelect_Click(object sender, RoutedEventArgs e) => SetTimelineRazorMode(false);
+    private void BtnModeRazor_Click(object sender, RoutedEventArgs e) => SetTimelineRazorMode(true);
+    private void BtnUndoTimeline_Click(object sender, RoutedEventArgs e) => UndoTimelineEdit();
+    private void BtnRedoTimeline_Click(object sender, RoutedEventArgs e) => RedoTimelineEdit();
+
+    private void BtnQuickClipSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        PushUndoSnapshot();
+        double[] presets = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 };
+        int curIdx = Array.FindIndex(presets, p => Math.Abs(p - clip.Speed) < 0.05);
+        clip.Speed = presets[(curIdx + 1) % presets.Length];
+
+        RepackVideoClips(forceRipple: true);
+        UpdateSelectedElementBar();
+        TxtMiniStatus.Text = $"•  Tốc độ đoạn video #{clip.Id}: {clip.Speed:0.00}x";
+    }
+
+    private void BtnQuickClipMute_Click(object sender, RoutedEventArgs e)
+    {
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        PushUndoSnapshot();
+        clip.IsMuted = !clip.IsMuted;
+        RepackVideoClips(forceRipple: false);
+        UpdateSelectedElementBar();
+        TxtMiniStatus.Text = clip.IsMuted
+            ? $"•  Đã tắt tiếng đoạn video #{clip.Id}"
+            : $"•  Đã bật lại tiếng đoạn video #{clip.Id}";
     }
 
     private void ListSegments_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -39,4 +39,35 @@ public class ProjectData
     /// <summary>Độ trễ (giây) để đồng bộ giọng lồng với video, có thể âm hoặc dương.</summary>
     public double TrimStart { get; set; } = 0;
     public double TrimEnd { get; set; } = 0; // <= 0 nghĩa là dùng hết VideoDuration
+    public List<VideoClipItem> VideoClips { get; set; } = new();
+    public void EnsureVideoClipsInitialized()
+    {
+        if (VideoClips.Count == 0 && VideoDuration > 0)
+        {
+            double start = Math.Clamp(TrimStart, 0, Math.Max(0, VideoDuration - 0.25));
+            double end = TrimEnd > start + 0.25 && TrimEnd <= VideoDuration ? TrimEnd : VideoDuration;
+            VideoClips.Add(new VideoClipItem
+            {
+                Id = 1,
+                Label = "Main Video",
+                SourceStart = start,
+                SourceEnd = end,
+                TimelineStart = 0
+            });
+        }
+    }
+}
+public class VideoClipItem
+{
+    public int Id { get; set; }
+    public string Label { get; set; } = "Main Video";
+    public double SourceStart { get; set; }
+    public double SourceEnd { get; set; }
+    public double TimelineStart { get; set; }
+    public double Speed { get; set; } = 1.0;
+    public bool IsFlippedH { get; set; }
+    public bool IsMuted { get; set; }
+
+    public double Duration => Math.Max(0.1, (SourceEnd - SourceStart) / Math.Max(0.25, Speed));
+    public double TimelineEnd => TimelineStart + Duration;
 }

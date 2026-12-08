@@ -129,8 +129,8 @@ public partial class SettingsWindow : Window
         var target = (protocolTag ?? "OpenAiCompatible").Trim();
         for (int i = 0; i < CmbLocalTtsProtocol.Items.Count; i++)
         {
-            if ((CmbLocalTtsProtocol.Items[i] as ComboBoxItem)?.Tag?.ToString()
-                .Equals(target, StringComparison.OrdinalIgnoreCase) == true)
+            var itemTag = (CmbLocalTtsProtocol.Items[i] as ComboBoxItem)?.Tag?.ToString();
+            if (string.Equals(itemTag, target, StringComparison.OrdinalIgnoreCase))
             {
                 CmbLocalTtsProtocol.SelectedIndex = i;
                 return;

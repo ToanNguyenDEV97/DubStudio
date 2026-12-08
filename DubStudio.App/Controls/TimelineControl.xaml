@@ -42,16 +42,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <Style TargetType="ScrollBar">
-            <Style.Triggers>
-                <Trigger Property="Orientation" Value="Horizontal">
-                    <Setter Property="Height" Value="8"/>
-                    <Setter Property="MinHeight" Value="8"/>
-                    <Setter Property="Template" Value="{Binding Template, RelativeSource={RelativeSource Self}}"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
     </UserControl.Resources>
 
     <Grid>

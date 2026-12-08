@@ -24,7 +24,7 @@
             <RowDefinition Height="30"/>
             <RowDefinition Height="52"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="218"/>
+            <RowDefinition Height="250"/>
         </Grid.RowDefinitions>
 
         <!-- =============================================================== -->
@@ -1256,22 +1256,53 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="42"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="30"/>
                 </Grid.RowDefinitions>
-
-                <!-- Thanh Transport 3 cụm cân đối -->
+                <!-- Thanh Transport 3 cụm chuẩn NLE (giống phần mềm mẫu) -->
                 <Border Grid.Row="0" Background="#16161B" BorderBrush="#22222A" BorderThickness="0,0,0,1" Padding="10,0">
                     <Grid>
-                        <!-- Trái: Công cụ Edit câu trên Timeline -->
+                        <!-- Trái: Bộ công cụ cắt, trim trái/phải, crop, nhân đôi, lật ngang, xóa, gộp, đồng bộ sub, liên kết ripple, thêm, tách tất cả -->
                         <StackPanel x:Name="PanelTimelineEditTools" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Tách câu phụ đề tại Playhead" Margin="0,0,3,0" Click="BtnSplitSegment_Click">
-                                <Path Data="{StaticResource IconScissors}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="14" Height="14" Stretch="Uniform"/>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Tách đoạn video / câu tại Playhead (Ctrl+K)" Margin="0,0,2,0" Click="BtnTimelineSplit_Click">
+                                <Path Data="{StaticResource IconScissors}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
                             </Button>
-                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Xóa câu phụ đề đang chọn" Margin="0,0,8,0" Click="BtnDeleteSegment_Click">
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Cắt bỏ phần bên trái Playhead" Margin="0,0,2,0" Click="BtnTimelineTrimLeft_Click">
+                                <Path Data="M4,5 H18 M4,10 H14 M4,15 H18 M4,20 H11" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Cắt bỏ phần bên phải Playhead" Margin="0,0,2,0" Click="BtnTimelineTrimRight_Click">
+                                <Path Data="M6,5 H20 M10,10 H20 M6,15 H20 M13,20 H20" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Cắt khung hình (Crop)" Margin="0,0,2,0" Click="BtnTimelineCrop_Click">
+                                <Path Data="{StaticResource IconCrop}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Nhân đôi đoạn đang chọn" Margin="0,0,2,0" Click="BtnTimelineDuplicate_Click">
+                                <Path Data="M9,9 H19 V19 H9 Z M5,15 H4 V4 H15 V5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Lật ngang gương đoạn video đang chọn" Margin="0,0,2,0" Click="BtnTimelineFlipH_Click">
+                                <Path Data="M4,12 H20 M8,8 L4,12 L8,16 M16,8 L20,12 L16,16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Xóa đoạn video / câu đang chọn (Delete)" Margin="0,0,6,0" Click="BtnTimelineDelete_Click">
                                 <Path Data="{StaticResource IconTrash}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
                             </Button>
-                            <Border Width="1" Height="16" Background="#282833" Margin="0,0,8,0"/>
-                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Thêm câu phụ đề mới tại Playhead" Click="BtnAddManualSub_Click">
-                                <Path Data="{StaticResource IconPlus}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="13" Height="13" Stretch="Uniform"/>
+
+                            <!-- Cụm 3 nút tròn chế độ: Gộp clip | Đồng bộ phụ đề theo video | Liên kết Ripple tự dồn -->
+                            <Button Style="{StaticResource CircleIconButton}" Width="24" Height="24" Margin="0,0,4,0" ToolTip="Gộp đoạn video đang chọn với đoạn liền kề phía sau" Click="BtnTimelineMerge_Click">
+                                <Path Data="M9,12 A4,4 0 1,0 9,11.99 M15,12 A4,4 0 1,0 15,11.99" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <ToggleButton x:Name="BtnToggleSyncSub" IsChecked="True" Style="{StaticResource ToolToggleButton}" Width="24" Height="24" Margin="0,0,4,0" ToolTip="Đồng bộ dịch chuyển phụ đề khi cắt/xóa đoạn video" Click="BtnToggleSyncSub_Click">
+                                <Path Data="{StaticResource IconSubtitles}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" Width="12" Height="12" Stretch="Uniform"/>
+                            </ToggleButton>
+                            <ToggleButton x:Name="BtnToggleRipple" IsChecked="True" Style="{StaticResource ToolToggleButton}" Width="24" Height="24" Margin="0,0,6,0" ToolTip="Liên kết Ripple: tự động dồn sát khoảng trống khi cắt/xóa" Click="BtnToggleRipple_Click">
+                                <Path Data="M10,13 A3.5,3.5 0 0,0 15,13 L17,11 A3.5,3.5 0 0,0 12,6 L11,7 M14,11 A3.5,3.5 0 0,0 9,11 L7,13 A3.5,3.5 0 0,0 12,18 L13,17" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" Width="12" Height="12" Stretch="Uniform"/>
+                            </ToggleButton>
+
+                            <Border Width="1" Height="16" Background="#282833" Margin="2,0,6,0"/>
+
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Thêm câu phụ đề mới tại Playhead" Margin="0,0,2,0" Click="BtnAddManualSub_Click">
+                                <Path Data="M4,4 H20 V20 H4 Z M12,8 V16 M8,12 H16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource GhostIconButton}" ToolTip="Tách đồng thời cả Video &amp; Phụ đề tại Playhead" Click="BtnTimelineSplitAll_Click">
+                                <Path Data="M12,20 V11 M12,11 L7,6 M12,11 L17,6 M7,10 V6 H11 M17,10 V6 H13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
                             </Button>
                         </StackPanel>
 
@@ -1310,18 +1341,24 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- Phải: Tốc độ phát (1.0x) + Tốc độ nén giọng tối đa (1.5x) + Zoom -->
+                        <!-- Phải: Tốc độ phát + Tốc độ thuyết minh + Bật/tắt Hít nam châm (Snap) + Zoom -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Path Data="{StaticResource IconSpeed}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" ToolTip="Tốc độ phát xem trước"/>
                             <Slider x:Name="SliderPlaySpeed" Width="54" Minimum="0.5" Maximum="2.0" Value="1.0" ValueChanged="SliderPlaySpeed_ValueChanged"/>
-                            <TextBlock x:Name="TxtPlaySpeedVal" Text="1.0x" FontSize="11" Foreground="#C4C4CC" Width="30" Margin="4,0,12,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtPlaySpeedVal" Text="1.0x" FontSize="11" Foreground="#C4C4CC" Width="30" Margin="4,0,10,0" VerticalAlignment="Center"/>
 
                             <Path Data="{StaticResource IconSpeak}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" ToolTip="Tốc độ nén tối đa cho giọng thuyết minh"/>
                             <Slider x:Name="SliderMaxDubSpeed" Width="54" Minimum="1.0" Maximum="2.0" Value="1.5" ValueChanged="SliderMaxDubSpeed_ValueChanged"/>
-                            <TextBlock x:Name="TxtMaxDubSpeedVal" Text="1.5x" FontSize="11" Foreground="#C4C4CC" Width="30" Margin="4,0,12,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtMaxDubSpeedVal" Text="1.5x" FontSize="11" Foreground="#C4C4CC" Width="30" Margin="4,0,8,0" VerticalAlignment="Center"/>
+
+                            <ToggleButton x:Name="BtnToggleSnap" IsChecked="True" Style="{StaticResource ToolToggleButton}" Width="24" Height="24" Margin="0,0,8,0" ToolTip="Bật/tắt Hít nam châm (Snap vào Playhead &amp; mép clip)" Click="BtnToggleSnap_Click">
+                                <Path Data="M6,4 V13 A6,6 0 0,0 18,13 V4 M6,8 H9 M15,8 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.6" Width="12" Height="12" Stretch="Uniform"/>
+                            </ToggleButton>
+
+                            <Border Width="1" Height="16" Background="#282833" Margin="0,0,8,0"/>
 
                             <Path Data="{StaticResource IconZoomOut}" Stroke="#7A7A88" StrokeThickness="1.5" Width="12" Height="12" Stretch="Uniform" Margin="0,0,4,0"/>
-                            <Slider x:Name="SliderZoom" Width="76" Minimum="18" Maximum="140" Value="48" ValueChanged="SliderZoom_ValueChanged"/>
+                            <Slider x:Name="SliderZoom" Width="72" Minimum="18" Maximum="140" Value="48" ValueChanged="SliderZoom_ValueChanged"/>
                             <Path Data="{StaticResource IconZoomIn}" Stroke="#7A7A88" StrokeThickness="1.5" Width="12" Height="12" Stretch="Uniform" Margin="4,0,0,0"/>
                         </StackPanel>
                     </Grid>
@@ -1331,6 +1368,127 @@
                 <controls:TimelineControl x:Name="TimelineCtrl"
                           Grid.Row="1"
                           PreviewMouseWheel="TimelineCtrl_PreviewMouseWheel"/>
+                <!-- ROW 2: THANH PHÍM TẮT EDIT VIDEO & THAO TÁC NHANH THEO THÀNH PHẦN ĐANG CHỌN -->
+                <Border Grid.Row="2" Background="#101014" BorderBrush="#22222A" BorderThickness="0,1,0,0" Padding="8,0">
+                    <Border.Resources>
+                        <Style x:Key="ShortcutChipBtn" TargetType="Button">
+                            <Setter Property="Background" Value="#191920"/>
+                            <Setter Property="BorderBrush" Value="#2A2A34"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="Foreground" Value="#C4C4CC"/>
+                            <Setter Property="Padding" Value="6,2"/>
+                            <Setter Property="Margin" Value="0,0,4,0"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="FontSize" Value="10.5"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#262630"/>
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#E5B84B"/>
+                                                <Setter Property="Foreground" Value="#F4F4F5"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                        <Style x:Key="ShortcutChipToggle" TargetType="ToggleButton">
+                            <Setter Property="Background" Value="#191920"/>
+                            <Setter Property="BorderBrush" Value="#2A2A34"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="Foreground" Value="#B4B4BE"/>
+                            <Setter Property="Padding" Value="6,2"/>
+                            <Setter Property="Margin" Value="0,0,4,0"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="FontSize" Value="10.5"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#2B2413"/>
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#E5B84B"/>
+                                                <Setter Property="Foreground" Value="#F5D06B"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#E5B84B"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Border.Resources>
+
+                    <DockPanel VerticalAlignment="Center">
+                        <!-- Cụm nút phím tắt bấm trực tiếp chuẩn CapCut -->
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <ToggleButton x:Name="BtnModeSelect" IsChecked="True" Style="{StaticResource ShortcutChipToggle}" ToolTip="Chế độ chọn &amp; kéo thả (Phím A)" Click="BtnModeSelect_Click">
+                                <TextBlock><Run Text="A" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Chọn"/></TextBlock>
+                            </ToggleButton>
+                            <ToggleButton x:Name="BtnModeRazor" Style="{StaticResource ShortcutChipToggle}" ToolTip="Chế độ dao cắt: click vào vị trí bất kỳ trên clip để cắt đôi (Phím B)" Click="BtnModeRazor_Click">
+                                <TextBlock><Run Text="B" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Dao cắt"/></TextBlock>
+                            </ToggleButton>
+
+                            <Border Width="1" Height="14" Background="#282833" Margin="2,0,6,0"/>
+
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Tách clip / phụ đề tại Playhead (Ctrl+B)" Click="BtnTimelineSplit_Click">
+                                <TextBlock><Run Text="Ctrl+B" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Tách"/></TextBlock>
+                            </Button>
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Cắt bỏ phần bên trái Playhead (Phím Q)" Click="BtnTimelineTrimLeft_Click">
+                                <TextBlock><Run Text="Q" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Cắt trái"/></TextBlock>
+                            </Button>
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Cắt bỏ phần bên phải Playhead (Phím W)" Click="BtnTimelineTrimRight_Click">
+                                <TextBlock><Run Text="W" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Cắt phải"/></TextBlock>
+                            </Button>
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Nhân đôi đoạn đang chọn (Ctrl+D)" Click="BtnTimelineDuplicate_Click">
+                                <TextBlock><Run Text="Ctrl+D" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Nhân đôi"/></TextBlock>
+                            </Button>
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Xóa thành phần đang chọn (Delete)" Click="BtnTimelineDelete_Click">
+                                <TextBlock><Run Text="Del" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Xóa"/></TextBlock>
+                            </Button>
+
+                            <Border Width="1" Height="14" Background="#282833" Margin="2,0,6,0"/>
+
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Hoàn tác thao tác Timeline (Ctrl+Z)" Click="BtnUndoTimeline_Click">
+                                <TextBlock><Run Text="Ctrl+Z" Foreground="#A1A1AA" FontWeight="Bold"/><Run Text=" Hoàn tác"/></TextBlock>
+                            </Button>
+                            <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Làm lại thao tác vừa hoàn tác (Ctrl+Y)" Click="BtnRedoTimeline_Click">
+                                <TextBlock><Run Text="Ctrl+Y" Foreground="#A1A1AA" FontWeight="Bold"/><Run Text=" Làm lại"/></TextBlock>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Cụm ngữ cảnh bên phải: hiện thông tin & nút chỉnh nhanh cho Clip Video đang click chọn -->
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtSelectedElementInfo"
+                                       Text="Click chọn đoạn video hoặc phụ đề trên Timeline để chỉnh sửa"
+                                       FontSize="10.5"
+                                       Foreground="#8E8E9B"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"/>
+
+                            <StackPanel x:Name="PanelQuickClipActions" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
+                                <Button x:Name="BtnQuickClipSpeed" Style="{StaticResource ShortcutChipBtn}" ToolTip="Đổi tốc độ riêng của đoạn video đang chọn" Click="BtnQuickClipSpeed_Click">
+                                    <TextBlock x:Name="TxtQuickClipSpeed" Text="⚡ 1.0x" Foreground="#E5B84B" FontWeight="SemiBold"/>
+                                </Button>
+                                <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Lật ngang đoạn video (Phím F)" Click="BtnTimelineFlipH_Click">
+                                    <TextBlock><Run Text="F" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Lật"/></TextBlock>
+                                </Button>
+                                <Button x:Name="BtnQuickClipMute" Style="{StaticResource ShortcutChipBtn}" ToolTip="Tắt/bật tiếng riêng đoạn video (Phím M)" Click="BtnQuickClipMute_Click">
+                                    <TextBlock x:Name="TxtQuickClipMute" Text="M Tiếng"/>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
             </Grid>
         </Border>
     </Grid>
