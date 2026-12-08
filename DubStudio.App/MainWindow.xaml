@@ -10,7 +10,7 @@
         Background="#0A0A0C"
         Foreground="#F4F4F5"
         StateChanged="Window_StateChanged"
-        xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF">
+        xmlns:fl="clr-namespace:FlyleafLib.Controls.WPF;assembly=FlyleafLib">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="30"
@@ -811,24 +811,37 @@
                                 ClipToBounds="True"
                                 SizeChanged="VideoStageBorder_SizeChanged">
                             <Grid>
-                                <!-- Trạng thái rỗng: Nhấn hoặc kéo thả video -->
-                                <Grid x:Name="EmptyVideoState" Cursor="Hand" Background="Transparent" MouseLeftButtonDown="EmptyVideoState_MouseLeftButtonDown">
-                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                        <Border Width="48" Height="48" CornerRadius="24" Background="#2B2413" BorderBrush="#695424" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
-                                            <Path Data="{StaticResource IconPlay}" Stroke="#E5B84B" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform"/>
-                                        </Border>
-                                        <TextBlock Text="Nhấn để nhập video" FontSize="13.5" FontWeight="SemiBold" Foreground="#D4D4D8" HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                                        <TextBlock Text="MP4  ·  MKV  ·  MOV  ·  WEBM  (hoặc kéo thả file vào đây)" FontSize="11" Foreground="#71717E" HorizontalAlignment="Center"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <!-- Trình phát Video LibVLC (chứa lớp phủ bên trong để không bị che) -->
-                                <vlc:VideoView x:Name="VideoViewPlayer"
-                                               Focusable="False"
-                                               Visibility="Collapsed"
-                                               Loaded="VideoViewPlayer_Loaded">
+                                <!-- Trình phát Video FlyleafHost (Direct3D11) luôn Visible -->
+                                <fl:FlyleafHost x:Name="VideoHost"
+                                                Background="#0D0D10"
+                                                KeyBindings="None"
+                                                AttachedDragMove="None">
                                     <Grid Background="Transparent">
-                                        <!-- Canvas lớp phủ tương tác (Khung làm mờ xóa sub gốc kéo thả được) -->
+                                        <!-- Lớp bắt sự kiện chuột trên vùng video (chỉ bật khi đã nạp video) -->
+                                        <Border x:Name="VideoInteractionLayer"
+                                                Background="#01000000"
+                                                Cursor="Arrow"
+                                                Visibility="Collapsed"
+                                                MouseLeftButtonDown="VideoInteractionLayer_MouseLeftButtonDown"
+                                                MouseMove="VideoInteractionLayer_MouseMove"
+                                                MouseLeftButtonUp="VideoInteractionLayer_MouseLeftButtonUp"
+                                                PreviewMouseWheel="VideoInteractionLayer_PreviewMouseWheel"/>
+
+                                        <!-- Trạng thái rỗng phủ kín khi chưa mở video -->
+                                        <Grid x:Name="EmptyVideoState"
+                                              Cursor="Hand"
+                                              Background="{StaticResource DiagonalStripeBrush}"
+                                              MouseLeftButtonDown="EmptyVideoState_MouseLeftButtonDown">
+                                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                <Border Width="48" Height="48" CornerRadius="24" Background="#2B2413" BorderBrush="#695424" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                                    <Path Data="{StaticResource IconPlay}" Stroke="#E5B84B" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform"/>
+                                                </Border>
+                                                <TextBlock Text="Nhấn để nhập video" FontSize="13.5" FontWeight="SemiBold" Foreground="#D4D4D8" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                                                <TextBlock Text="MP4  ·  MKV  ·  MOV  ·  WEBM  (hoặc kéo thả file vào đây)" FontSize="11" Foreground="#71717E" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- Canvas lớp phủ tương tác (Background={x:Null} để chuột đi xuyên xuống video) -->
                                         <Canvas x:Name="VideoOverlayCanvas"
                                                 Background="{x:Null}"
                                                 Visibility="Collapsed">
@@ -884,33 +897,33 @@
                                             </TextBlock>
                                         </Border>
                                     </Grid>
-                                </vlc:VideoView>
+                                </fl:FlyleafHost>
                             </Grid>
                         </Border>
                     </Grid>
 
-                    <!-- Thanh đáy khung video: Phụ đề, Zoom, Tự động, 100%, Nút Gốc -->
+                    <!-- Thanh đáy khung video: nằm đúng ở Grid.Row="2" bên ngoài sân khấu video -->
                     <Border Grid.Row="2" Padding="12,0">
                         <DockPanel VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                                 <Button Style="{StaticResource GhostIconButton}" ToolTip="Bật/tắt phụ đề xem trước" Click="ToolText_Click">
                                     <Path Data="{StaticResource IconSubtitles}" Stroke="#A1A1AA" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
                                 </Button>
-                                <Button Style="{StaticResource GhostIconButton}" ToolTip="Thu nhỏ khung nhìn">
+                                <Button Style="{StaticResource GhostIconButton}" ToolTip="Thu nhỏ khung nhìn" Click="BtnVideoZoomOut_Click">
                                     <Path Data="{StaticResource IconZoomOut}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
                                 </Button>
-                                <Button Style="{StaticResource GhostIconButton}" ToolTip="Phóng to khung nhìn">
+                                <Button Style="{StaticResource GhostIconButton}" ToolTip="Phóng to khung nhìn" Click="BtnVideoZoomIn_Click">
                                     <Path Data="{StaticResource IconZoomIn}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
-                                <Border Background="#1B1B20" BorderBrush="#2A2A33" BorderThickness="1" CornerRadius="5" Padding="10,3" Margin="0,0,6,0">
+                                <Button Background="#1B1B20" BorderBrush="#2A2A33" BorderThickness="1" Padding="10,3" Margin="0,0,6,0" ToolTip="Đưa khung hình về vừa khít" Click="BtnVideoZoomFit_Click">
                                     <TextBlock Text="Tự động" FontSize="11" Foreground="#C4C4CC"/>
-                                </Border>
-                                <Border Background="#1B1B20" BorderBrush="#2A2A33" BorderThickness="1" CornerRadius="5" Padding="8,3" Margin="0,0,6,0">
-                                    <TextBlock Text="100%" FontSize="11" Foreground="#A1A1AA"/>
-                                </Border>
+                                </Button>
+                                <Button Background="#1B1B20" BorderBrush="#2A2A33" BorderThickness="1" Padding="8,3" Margin="0,0,6,0" ToolTip="Đặt lại tỷ lệ 100%" Click="BtnVideoZoomFit_Click">
+                                    <TextBlock x:Name="TxtVideoZoomVal" Text="100%" FontSize="11" Foreground="#A1A1AA"/>
+                                </Button>
                                 <ToggleButton x:Name="BtnCompareOrig" Style="{StaticResource ToolToggleButton}" Width="46" Height="24" ToolTip="Bật để xem tạm video gốc không có lớp phủ" Click="BtnCompareOrig_Click">
                                     <TextBlock Text="Gốc" FontSize="11"/>
                                 </ToggleButton>
@@ -919,7 +932,6 @@
                     </Border>
                 </Grid>
             </Border>
-
             <!-- =========================================================== -->
             <!-- CỘT PHẢI: INSPECTOR (PHỤ ĐỀ + 4 CHIP LỌC + DỊCH/TẠO THIẾU)  -->
             <!-- =========================================================== -->
@@ -1316,7 +1328,9 @@
                 </Border>
 
                 <!-- Multi-Track Timeline -->
-                <controls:TimelineControl x:Name="TimelineCtrl" Grid.Row="1"/>
+                <controls:TimelineControl x:Name="TimelineCtrl"
+                          Grid.Row="1"
+                          PreviewMouseWheel="TimelineCtrl_PreviewMouseWheel"/>
             </Grid>
         </Border>
     </Grid>

@@ -14,8 +14,8 @@ using DubStudio.Engines.Pipelines;
 using DubStudio.Engines.Providers;
 using Microsoft.Win32;
 using DubStudio.Engines.Media;
-using LibVLCSharp.Shared;
-using VlcMediaPlayer = LibVLCSharp.Shared.MediaPlayer;
+using FlyleafLib;
+using FlyleafLib.MediaPlayer;
 
 namespace DubStudio.App;
 
@@ -34,20 +34,21 @@ public partial class MainWindow : Window
     private bool _syncingSelection;
     private bool _compareOriginal;
     private double _maxDubSpeed = 1.5;
-    private LibVLC? _libVlc;
-    private VlcMediaPlayer? _vlcPlayer;
-    private bool _vlcInitialized;
-    private volatile bool _vlcEndReached;
-    private volatile bool _pauseOnFirstFrame;
-    private bool _origAudioMuted;
-    private long _pendingSeekMs = -1;
-    private int _seekWorkerActive;
-    private TaskCompletionSource<bool>? _vlcViewLoadedTcs;
+    private Config? _flyleafConfig;
+    private Player? _flyleafPlayer;
+    private bool _hasVideoLoaded;
+    private int _videoZoomPercent = 100;
+    private int _flyleafBaseZoom = 100;
+    private bool _isPanningVideo;
+    private Point _panStartPoint;
+    private int _panStartX;
+    private int _panStartY;
+    
 
     public MainWindow()
     {
         InitializeComponent();
-        InitializeVlc();
+        InitializeFlyleaf();
 
         _config = _workspaceService.LoadConfig();
         _pipeline = AiProviderFactory.CreatePipeline(_config, _workspaceService);
@@ -58,17 +59,19 @@ public partial class MainWindow : Window
 
         TimelineCtrl.SeekRequested += TimelineCtrl_SeekRequested;
         TimelineCtrl.SegmentSelected += TimelineCtrl_SegmentSelected;
+        TimelineCtrl.SegmentTimingChanged += TimelineCtrl_SegmentTimingChanged;
+        TimelineCtrl.SegmentActionRequested += TimelineCtrl_SegmentActionRequested;
+        TimelineCtrl.VideoTrimChanged += TimelineCtrl_VideoTrimChanged;
         TimelineCtrl.SubtitleTrackToggled += (s, on) => { _activeStyle.IsVisible = on; ChkShowLiveSub.IsChecked = on; ToolText.IsChecked = on; UpdateLiveSubtitle(TimelineCtrl.CurrentTime); };
         TimelineCtrl.BlurTrackToggled += (s, on) => ToggleBlurOverlay(on);
         TimelineCtrl.OriginalAudioToggled += (s, on) =>
         {
-            _origAudioMuted = !on;
-            if (_vlcPlayer != null) _vlcPlayer.Mute = _origAudioMuted;
+            if (_flyleafPlayer != null) _flyleafPlayer.Audio.Mute = !on;
         };
 
         ApplySubtitleStyleToOverlay();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
-        Closed += (_, _) => DisposeVlc();
+        Closed += (_, _) => DisposeFlyleaf();
         RefreshAllCounters();
     }
 
@@ -88,7 +91,7 @@ public partial class MainWindow : Window
 
     private void BtnClose_Click(object sender, RoutedEventArgs e)
     {
-        DisposeVlc();
+        DisposeFlyleaf();
         Close();
     }
 
@@ -136,7 +139,7 @@ public partial class MainWindow : Window
             return;
 
         // Space: phát / tạm dừng video
-        if (e.Key == Key.Space && _currentProject != null && _vlcPlayer != null)
+        if (e.Key == Key.Space && _hasVideoLoaded && _flyleafPlayer != null)
         {
             if (_isPlaying) PauseVideo();
             else PlayVideo();
@@ -144,11 +147,61 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Left / Right: tua nhanh video ±2s (giữ Shift ±5s)
-        if ((e.Key == Key.Left || e.Key == Key.Right) && _currentProject != null && _vlcPlayer != null)
+        // Left / Right: tua ±1s (giữ Shift ±5s, giữ Ctrl nhích từng frame)
+        if ((e.Key == Key.Left || e.Key == Key.Right) && _currentProject != null && _hasVideoLoaded)
         {
-            double delta = (e.Key == Key.Right ? 1 : -1) * (isShift ? 5.0 : 2.0);
+            double step = isCtrl
+                ? 1.0 / Math.Max(1.0, _currentProject.VideoFps)
+                : (isShift ? 5.0 : 1.0);
+            double delta = (e.Key == Key.Right ? 1 : -1) * step;
             SeekRelativeSeconds(delta);
+            e.Handled = true;
+            return;
+        }
+
+        // Home / End: về đầu hoặc cuối Timeline
+        if (e.Key == Key.Home && _currentProject != null && _hasVideoLoaded)
+        {
+            SeekVideoTo(0);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.End && _currentProject != null && _hasVideoLoaded)
+        {
+            SeekVideoTo(Math.Max(0, _currentProject.VideoDuration - 0.1));
+            e.Handled = true;
+            return;
+        }
+
+        // [ và ]: gán nhanh Start / End của câu đang chọn theo vị trí kim Playhead
+        if ((e.Key == Key.OemOpenBrackets || e.Key == Key.OemCloseBrackets)
+            && _currentProject != null && !_isBusy
+            && ListSegments.SelectedItem is SegmentItem activeSeg)
+        {
+            double t = Math.Round(TimelineCtrl.CurrentTime, 3);
+            if (e.Key == Key.OemOpenBrackets && t < activeSeg.End - 0.2)
+            {
+                activeSeg.Start = t;
+                TxtMiniStatus.Text = $"•  Đã đặt điểm đầu câu #{activeSeg.Id} tại {t:0.00}s";
+            }
+            else if (e.Key == Key.OemCloseBrackets && t > activeSeg.Start + 0.2)
+            {
+                activeSeg.End = t;
+                TxtMiniStatus.Text = $"•  Đã đặt điểm cuối câu #{activeSeg.Id} tại {t:0.00}s";
+            }
+
+            _workspaceService.SaveProject(_currentProject);
+            TimelineCtrl.LoadProject(_currentProject, activeSeg.Id);
+            UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
+            e.Handled = true;
+            return;
+        }
+
+        // Delete: xóa câu đang chọn trên Timeline
+        if (e.Key == Key.Delete && !_isBusy && ListSegments.SelectedItem is SegmentItem)
+        {
+            BtnDeleteSegment_Click(this, new RoutedEventArgs());
             e.Handled = true;
             return;
         }
@@ -163,7 +216,7 @@ public partial class MainWindow : Window
 
     private void SeekRelativeSeconds(double deltaSeconds)
     {
-        if (_currentProject == null) return;
+        if (_currentProject == null || !_hasVideoLoaded) return;
         SeekVideoTo(TimelineCtrl.CurrentTime + deltaSeconds);
     }
 
@@ -322,14 +375,13 @@ public partial class MainWindow : Window
             EmptyVideoState.Visibility = Visibility.Collapsed;
             BtnHeaderImportEmpty.Visibility = Visibility.Collapsed;
             PanelVideoLoadedHeader.Visibility = Visibility.Visible;
-            VideoViewPlayer.Visibility = Visibility.Visible;
+            OpenVideoSource(_currentProject.SourceVideo);
             VideoOverlayCanvas.Visibility = Visibility.Visible;
+            VideoInteractionLayer.Visibility = Visibility.Visible;
 
             TxtVideoFileName.Text = Path.GetFileName(_currentProject.SourceVideo);
             TxtVideoDurHeader.Text = TimeSpan.FromSeconds(_currentProject.VideoDuration).ToString(@"mm\:ss");
             TxtVideoSpecsHeader.Text = $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
-
-            await OpenVideoSourceAsync(_currentProject.SourceVideo, autoPlay: false);
 
             BindSegmentsToUi(reloadTimelineCache: true);
             UpdateTimecodeDisplay(0);
@@ -386,9 +438,10 @@ public partial class MainWindow : Window
     {
         PauseVideo();
         StopAudioPreview();
-        _vlcPlayer?.Stop();
-        VideoViewPlayer.Visibility = Visibility.Collapsed;
+        _hasVideoLoaded = false;
+        _flyleafPlayer?.Stop();
         VideoOverlayCanvas.Visibility = Visibility.Collapsed;
+        VideoInteractionLayer.Visibility = Visibility.Collapsed;
         LiveSubContainer.Visibility = Visibility.Collapsed;
         BlurBoxVisual.Visibility = Visibility.Collapsed;
 
@@ -845,7 +898,89 @@ public partial class MainWindow : Window
     // =========================================================================
     // THANH CÔNG CỤ EDIT VIDEO (MOSAIC BLUR BOX, GỐC, PHỤ ĐỀ)
     // =========================================================================
-    private void ToolButton_Click(object sender, RoutedEventArgs e) { }
+    private void ToolButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender == ToolSelect)
+        {
+            ToolSelect.IsChecked = true;
+            ToolHand.IsChecked = false;
+            VideoInteractionLayer.Cursor = Cursors.Arrow;
+        }
+        else if (sender == ToolHand)
+        {
+            ToolHand.IsChecked = true;
+            ToolSelect.IsChecked = false;
+            VideoInteractionLayer.Cursor = Cursors.Hand;
+        }
+    }
+
+    private void BtnVideoZoomIn_Click(object sender, RoutedEventArgs e) =>
+        ApplyVideoZoom(_videoZoomPercent + 15);
+
+    private void BtnVideoZoomOut_Click(object sender, RoutedEventArgs e) =>
+        ApplyVideoZoom(_videoZoomPercent - 15);
+
+    private void BtnVideoZoomFit_Click(object sender, RoutedEventArgs e) =>
+        ResetVideoViewport();
+
+    private void VideoInteractionLayer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!_hasVideoLoaded || _flyleafPlayer == null) return;
+
+        // Giữ Ctrl + lăn chuột trên video để phóng to/thu nhỏ; lăn thường để tua nhanh ±1s
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            ApplyVideoZoom(_videoZoomPercent + (e.Delta > 0 ? 15 : -15));
+        }
+        else
+        {
+            SeekRelativeSeconds(e.Delta > 0 ? 1.0 : -1.0);
+        }
+        e.Handled = true;
+    }
+
+    private void VideoInteractionLayer_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_hasVideoLoaded || _flyleafPlayer == null) return;
+
+        // Chế độ bàn tay (ToolHand) hoặc đang phóng to: giữ chuột kéo dịch khung hình (Pan)
+        if (ToolHand.IsChecked == true || _videoZoomPercent > 100)
+        {
+            _isPanningVideo = true;
+            _panStartPoint = e.GetPosition(VideoStageBorder);
+            _panStartX = _flyleafPlayer.PanXOffset;
+            _panStartY = _flyleafPlayer.PanYOffset;
+            VideoInteractionLayer.CaptureMouse();
+            VideoInteractionLayer.Cursor = Cursors.ScrollAll;
+            e.Handled = true;
+            return;
+        }
+
+        // Chế độ con trỏ thường: click vào video để Phát / Tạm dừng nhanh
+        if (e.ClickCount == 1)
+        {
+            if (_isPlaying) PauseVideo();
+            else PlayVideo();
+            e.Handled = true;
+        }
+    }
+
+    private void VideoInteractionLayer_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isPanningVideo || _flyleafPlayer == null) return;
+
+        var pos = e.GetPosition(VideoStageBorder);
+        _flyleafPlayer.PanXOffset = _panStartX + (int)(pos.X - _panStartPoint.X);
+        _flyleafPlayer.PanYOffset = _panStartY + (int)(pos.Y - _panStartPoint.Y);
+    }
+
+    private void VideoInteractionLayer_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isPanningVideo) return;
+        _isPanningVideo = false;
+        VideoInteractionLayer.ReleaseMouseCapture();
+        VideoInteractionLayer.Cursor = ToolHand.IsChecked == true ? Cursors.Hand : Cursors.Arrow;
+    }
 
     private void ToolText_Click(object sender, RoutedEventArgs e)
     {
@@ -860,6 +995,7 @@ public partial class MainWindow : Window
 
     private void ToggleBlurOverlay(bool enabled)
     {
+        if (enabled) ResetVideoViewport();
         ToolMosaic.IsChecked = enabled;
         if (_currentProject != null)
         {
@@ -1066,33 +1202,28 @@ public partial class MainWindow : Window
     private void PauseVideo()
     {
         _isPlaying = false;
-        _pauseOnFirstFrame = false;
         _playbackTimer.Stop();
-        try { _vlcPlayer?.SetPause(true); } catch { }
+        try { _flyleafPlayer?.Pause(); } catch { }
         IconPlayPause.Data = (Geometry)FindResource("IconPlay");
     }
 
     private void PlayVideo()
     {
-        if (_vlcPlayer == null || _currentProject == null) return;
+        if (_flyleafPlayer == null || _currentProject == null || !_hasVideoLoaded) return;
 
         StopAudioPreview();
-        _vlcEndReached = false;
-        _pauseOnFirstFrame = false;
-        _vlcPlayer.Mute = _origAudioMuted;
+        if (_flyleafPlayer.Status == Status.Ended)
+            _flyleafPlayer.Seek(0);
 
-        var state = _vlcPlayer.State;
-        if (_vlcPlayer.Media == null || state == VLCState.Ended || state == VLCState.Stopped || state == VLCState.NothingSpecial)
-        {
-            double resumeSec = TimelineCtrl.CurrentTime;
-            if (resumeSec >= _currentProject.VideoDuration - 0.3)
-                resumeSec = 0;
+        double trimEnd = _currentProject.TrimEnd > _currentProject.TrimStart
+            ? _currentProject.TrimEnd
+            : _currentProject.VideoDuration;
 
-            _ = OpenVideoSourceAsync(_currentProject.SourceVideo, autoPlay: true, startAtSeconds: resumeSec);
-            return;
-        }
+        if (TimelineCtrl.CurrentTime < _currentProject.TrimStart || TimelineCtrl.CurrentTime >= trimEnd - 0.05)
+            SeekVideoTo(_currentProject.TrimStart);
 
-        _vlcPlayer.Play();
+        _flyleafPlayer.Speed = Math.Round(SliderPlaySpeed.Value, 1);
+        _flyleafPlayer.Play();
         _isPlaying = true;
         _playbackTimer.Start();
         IconPlayPause.Data = (Geometry)FindResource("IconPause");
@@ -1100,18 +1231,28 @@ public partial class MainWindow : Window
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
     {
-        if (_currentProject == null || _vlcPlayer == null) return;
+        if (_currentProject == null || _flyleafPlayer == null || !_isPlaying) return;
 
-        if (_vlcEndReached)
+        if (_flyleafPlayer.Status == Status.Ended)
         {
-            _vlcEndReached = false;
             PauseVideo();
             return;
         }
 
-        if (!_isPlaying || _seekWorkerActive == 1) return;
+        var pos = Math.Max(0, TimeSpan.FromTicks(_flyleafPlayer.CurTime).TotalSeconds);
 
-        var pos = Math.Max(0, _vlcPlayer.Time / 1000.0);
+        double trimEnd = _currentProject.TrimEnd > _currentProject.TrimStart
+            ? _currentProject.TrimEnd
+            : _currentProject.VideoDuration;
+
+        if (pos >= trimEnd)
+        {
+            PauseVideo();
+            TimelineCtrl.CurrentTime = trimEnd;
+            UpdateTimecodeDisplay(trimEnd);
+            return;
+        }
+
         TimelineCtrl.CurrentTime = pos;
         UpdateTimecodeDisplay(pos);
         UpdateLiveSubtitle(pos);
@@ -1152,178 +1293,113 @@ public partial class MainWindow : Window
         LiveSubText.Text = display;
         LiveSubContainer.Visibility = Visibility.Visible;
     }
-    private void VideoViewPlayer_Loaded(object sender, RoutedEventArgs e)
+
+   private void InitializeFlyleaf()
     {
-        InitializeVlc();
-        if (_vlcPlayer != null && VideoViewPlayer.MediaPlayer != _vlcPlayer)
-            VideoViewPlayer.MediaPlayer = _vlcPlayer;
+        _flyleafConfig = new Config();
+        _flyleafConfig.Player.AutoPlay = false;
+        _flyleafConfig.Player.SeekAccurate = true;
+        _flyleafConfig.Subtitles.Enabled = false;
 
-        _vlcViewLoadedTcs?.TrySetResult(true);
-    }
+        // Giữ cấu hình SDR mặc định, không ép HDRtoSDR trên video bt709
+        _flyleafConfig.Video.VideoAcceleration = true;
+        _flyleafConfig.Video.VideoProcessor = VideoProcessors.Flyleaf;
 
-    private void InitializeVlc()
-    {
-        if (_vlcInitialized) return;
-        LibVLCSharp.Shared.Core.Initialize();
-        _libVlc = new LibVLC("--no-osd", "--avcodec-hw=any");
-        _vlcPlayer = new VlcMediaPlayer(_libVlc);
+        _flyleafPlayer = new Player(_flyleafConfig);
+        _flyleafBaseZoom = _flyleafPlayer.Zoom;
 
-        _vlcPlayer.EndReached += (_, _) => _vlcEndReached = true;
-        _vlcPlayer.Playing += (_, _) =>
+        _flyleafPlayer.OpenCompleted += (_, e) =>
         {
-            if (!_pauseOnFirstFrame) return;
-            _pauseOnFirstFrame = false;
-            _ = Task.Run(async () =>
+            Dispatcher.BeginInvoke(() =>
             {
-                await Task.Delay(150);
-                try
+                if (!e.Success)
                 {
-                    if (_vlcPlayer != null && !_isPlaying)
-                    {
-                        _vlcPlayer.SetPause(true);
-                        _vlcPlayer.Time = 0;
-                        _vlcPlayer.Mute = _origAudioMuted;
-                    }
+                    TxtMiniStatus.Text = $"•  Lỗi mở video: {e.Error}";
+                    return;
                 }
-                catch { }
+
+                var v = _flyleafPlayer.Video;
+                TxtMiniStatus.Text = $"•  VP: {_flyleafConfig.Video.VideoProcessor} | {v.Codec} {v.PixelFormat} | Zoom gốc: {_flyleafBaseZoom}";
             });
         };
 
-        if (VideoViewPlayer.IsLoaded)
-            VideoViewPlayer.MediaPlayer = _vlcPlayer;
+        _flyleafPlayer.PlaybackStopped += (_, _) =>
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_isPlaying) PauseVideo();
+            });
 
-        _vlcInitialized = true;
+        VideoHost.Player = _flyleafPlayer;
     }
 
-    private async Task OpenVideoSourceAsync(string filePath, bool autoPlay = false, double startAtSeconds = 0)
+    private void ApplyVideoZoom(int targetPercent)
     {
-        InitializeVlc();
-        if (_libVlc == null || _vlcPlayer == null) return;
+        if (_flyleafPlayer == null) return;
+        _videoZoomPercent = Math.Clamp(targetPercent, 50, 300);
+        _flyleafPlayer.Zoom = _flyleafBaseZoom >= 100
+            ? _videoZoomPercent
+            : (_videoZoomPercent - 100) * 4;
 
-        // Chờ VideoViewPlayer tạo xong khung HWND rồi mới phát để không bung cửa sổ rời
-        if (!VideoViewPlayer.IsLoaded)
+        if (_videoZoomPercent == 100)
         {
-            _vlcViewLoadedTcs ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            VideoViewPlayer.UpdateLayout();
-            await Task.WhenAny(_vlcViewLoadedTcs.Task, Task.Delay(500));
+            _flyleafPlayer.PanXOffset = 0;
+            _flyleafPlayer.PanYOffset = 0;
         }
+        if (TxtVideoZoomVal != null) TxtVideoZoomVal.Text = $"{_videoZoomPercent}%";
+    }
 
-        if (VideoViewPlayer.MediaPlayer != _vlcPlayer)
-        {
-            VideoViewPlayer.MediaPlayer = _vlcPlayer;
-            await Task.Delay(50);
-        }
+    private void ResetVideoViewport()
+    {
+        if (_flyleafPlayer == null) return;
+        _videoZoomPercent = 100;
+        _flyleafPlayer.Zoom = _flyleafBaseZoom;
+        _flyleafPlayer.PanXOffset = 0;
+        _flyleafPlayer.PanYOffset = 0;
+        if (TxtVideoZoomVal != null) TxtVideoZoomVal.Text = "100%";
+    }
 
-        _vlcEndReached = false;
-        _pauseOnFirstFrame = !autoPlay;
-        _vlcPlayer.Mute = !autoPlay || _origAudioMuted;
+    private void OpenVideoSource(string filePath)
+    {
+        if (_flyleafPlayer == null) return;
 
         var fullPath = Path.GetFullPath(filePath);
-        using var media = new Media(_libVlc, fullPath, FromType.FromPath);
-        _vlcPlayer.Play(media);
+        _hasVideoLoaded = true;
+        _isPlaying = false;
+        _playbackTimer.Stop();
+        IconPlayPause.Data = (Geometry)FindResource("IconPlay");
 
-        try { _vlcPlayer.SetRate((float)Math.Round(SliderPlaySpeed.Value, 1)); } catch { }
+        _flyleafPlayer.Speed = Math.Round(SliderPlaySpeed.Value, 1);
+        _flyleafPlayer.OpenAsync(fullPath);
 
-        if (autoPlay)
+        TxtMiniStatus.Text = $"•  Đã nạp video (Flyleaf D3D11): {Path.GetFileName(fullPath)}";
+    }
+
+    private void DisposeFlyleaf()
+    {
+        _playbackTimer.Stop();
+        try
         {
-            _isPlaying = true;
-            _playbackTimer.Start();
-            IconPlayPause.Data = (Geometry)FindResource("IconPause");
-            if (startAtSeconds > 0.1)
-                SeekVideoTo(startAtSeconds);
+            if (_flyleafPlayer != null)
+            {
+                _flyleafPlayer.Stop();
+                VideoHost.Player = null;
+                _flyleafPlayer.Dispose();
+                _flyleafPlayer = null;
+            }
         }
-        else
-        {
-            _isPlaying = false;
-            _playbackTimer.Stop();
-            IconPlayPause.Data = (Geometry)FindResource("IconPlay");
-        }
-
-        TxtMiniStatus.Text = $"•  Đã nạp video: {Path.GetFileName(fullPath)}";
+        catch { }
     }
 
     private void SeekVideoTo(double seconds)
     {
-        if (_currentProject == null) return;
+        if (_currentProject == null || _flyleafPlayer == null || !_hasVideoLoaded) return;
         double clamped = Math.Clamp(seconds, 0, Math.Max(0, _currentProject.VideoDuration));
 
         TimelineCtrl.CurrentTime = clamped;
         UpdateTimecodeDisplay(clamped);
         UpdateLiveSubtitle(clamped);
 
-        if (_vlcPlayer == null) return;
-
-        long targetMs = (long)(clamped * 1000.0);
-        Interlocked.Exchange(ref _pendingSeekMs, targetMs);
-
-        if (Interlocked.CompareExchange(ref _seekWorkerActive, 1, 0) != 0)
-            return;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    long ms = Interlocked.Exchange(ref _pendingSeekMs, -1);
-                    if (ms < 0) break;
-
-                    var player = _vlcPlayer;
-                    var lib = _libVlc;
-                    var src = _currentProject?.SourceVideo;
-                    if (player == null) break;
-
-                    try
-                    {
-                        var state = player.State;
-                        if ((state == VLCState.Ended || state == VLCState.Stopped || state == VLCState.NothingSpecial)
-                            && lib != null && !string.IsNullOrWhiteSpace(src) && File.Exists(src))
-                        {
-                            _pauseOnFirstFrame = false;
-                            if (!_isPlaying) player.Mute = true;
-                            using var media = new Media(lib, Path.GetFullPath(src), FromType.FromPath);
-                            player.Play(media);
-                            await Task.Delay(140);
-                            if (!_isPlaying)
-                            {
-                                player.SetPause(true);
-                                player.Mute = _origAudioMuted;
-                            }
-                        }
-
-                        player.Time = ms;
-                    }
-                    catch { }
-
-                    await Task.Delay(40);
-                }
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _seekWorkerActive, 0);
-                long remaining = Interlocked.Read(ref _pendingSeekMs);
-                if (remaining >= 0 && _currentProject != null)
-                    Dispatcher.BeginInvoke(() => SeekVideoTo(remaining / 1000.0));
-            }
-        });
-    }
-
-    private void DisposeVlc()
-    {
-        _playbackTimer.Stop();
-        try
-        {
-            if (_vlcPlayer != null)
-            {
-                VideoViewPlayer.MediaPlayer = null;
-                _vlcPlayer.Stop();
-                _vlcPlayer.Dispose();
-                _vlcPlayer = null;
-            }
-            _libVlc?.Dispose();
-            _libVlc = null;
-        }
-        catch { }
+        _flyleafPlayer.Seek((int)Math.Round(clamped * 1000.0));
     }
 
     private void BtnTogglePlay_Click(object sender, RoutedEventArgs e)
@@ -1343,6 +1419,143 @@ public partial class MainWindow : Window
         ListSegments.SelectedItem = seg;
         ListSegments.ScrollIntoView(seg);
         _syncingSelection = false;
+    }
+    private void TimelineCtrl_SegmentTimingChanged(object? sender, SegmentItem seg)
+    {
+        if (_currentProject == null) return;
+        _workspaceService.SaveProject(_currentProject);
+        ListSegments.Items.Refresh();
+        UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
+        TxtMiniStatus.Text = $"•  Đã chỉnh câu #{seg.Id}: {seg.Start:0.00}s → {seg.End:0.00}s";
+    }
+
+    private async void TimelineCtrl_SegmentActionRequested(object? sender, (SegmentItem? Segment, string Action) e)
+    {
+        if (_currentProject == null || _isBusy) return;
+        var (seg, action) = e;
+
+        if (action == "add")
+        {
+            BtnAddManualSub_Click(this, new RoutedEventArgs());
+            return;
+        }
+        if (action == "split" && seg == null)
+        {
+            BtnSplitSegment_Click(this, new RoutedEventArgs());
+            return;
+        }
+        if (action == "reload_media")
+        {
+            TimelineCtrl.LoadProject(_currentProject, reloadMediaCache: true);
+            return;
+        }
+        if (action == "reset_blur")
+        {
+            _currentProject.BlurX = 0.15;
+            _currentProject.BlurY = 0.80;
+            _currentProject.BlurW = 0.70;
+            _currentProject.BlurH = 0.14;
+            _workspaceService.SaveProject(_currentProject);
+            SyncBlurBoxVisualFromProject();
+            return;
+        }
+        if (action == "trim_in")
+        {
+            double end = _currentProject.TrimEnd > 0 ? _currentProject.TrimEnd : _currentProject.VideoDuration;
+            double t = Math.Clamp(TimelineCtrl.CurrentTime, 0, Math.Max(0, end - 0.5));
+            _currentProject.TrimStart = Math.Round(t, 3);
+            _workspaceService.SaveProject(_currentProject);
+            TimelineCtrl.LoadProject(_currentProject);
+            TxtMiniStatus.Text = $"•  Đã đặt điểm đầu video (In) tại {t:0.00}s";
+            return;
+        }
+        if (action == "trim_out")
+        {
+            double t = Math.Clamp(TimelineCtrl.CurrentTime, _currentProject.TrimStart + 0.5, _currentProject.VideoDuration);
+            _currentProject.TrimEnd = Math.Round(t, 3);
+            _workspaceService.SaveProject(_currentProject);
+            TimelineCtrl.LoadProject(_currentProject);
+            TxtMiniStatus.Text = $"•  Đã đặt điểm cuối video (Out) tại {t:0.00}s";
+            return;
+        }
+        if (action == "reset_trim")
+        {
+            _currentProject.TrimStart = 0;
+            _currentProject.TrimEnd = 0;
+            _workspaceService.SaveProject(_currentProject);
+            TimelineCtrl.LoadProject(_currentProject);
+            TxtMiniStatus.Text = "•  Đã khôi phục toàn bộ độ dài video gốc";
+            return;
+        }
+
+        if (seg == null) return;
+
+        _syncingSelection = true;
+        ListSegments.SelectedItem = seg;
+        ListSegments.ScrollIntoView(seg);
+        _syncingSelection = false;
+
+        switch (action)
+        {
+            case "jump":
+                SeekVideoTo(seg.Start);
+                break;
+            case "play":
+                if (!string.IsNullOrWhiteSpace(seg.AudioFile))
+                {
+                    var fullPath = Path.Combine(_currentProject.WorkspaceDir, seg.AudioFile);
+                    if (File.Exists(fullPath))
+                    {
+                        PauseVideo();
+                        StopAudioPreview();
+                        _audioPreviewPlayer.Open(new Uri(fullPath));
+                        _audioPreviewPlayer.Play();
+                    }
+                }
+                break;
+            case "regen":
+                StopAudioPreview();
+                SetBusy(true, $"Đang tạo lại giọng câu #{seg.Id}...");
+                try
+                {
+                    seg.VoiceId = CmbVoice.SelectedValue?.ToString() ?? seg.VoiceId;
+                    SyncInputsToProject();
+                    await _pipeline.SynthesizeSingleSegmentAsync(_currentProject, seg, _maxDubSpeed);
+                    TimelineCtrl.LoadProject(_currentProject, seg.Id);
+                    TxtMiniStatus.Text = $"•  Đã tạo lại câu #{seg.Id} ({seg.DurationDisplay})";
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Lỗi tạo lại câu", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                finally
+                {
+                    SetBusy(false);
+                    RefreshAllCounters();
+                }
+                break;
+            case "split":
+                BtnSplitSegment_Click(this, new RoutedEventArgs());
+                break;
+            case "delete":
+                BtnDeleteSegment_Click(this, new RoutedEventArgs());
+                break;
+        }
+    }
+    private void TimelineCtrl_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            double step = e.Delta > 0 ? 12 : -12;
+            SliderZoom.Value = Math.Clamp(SliderZoom.Value + step, SliderZoom.Minimum, SliderZoom.Maximum);
+            e.Handled = true;
+        }
+    }
+    private void TimelineCtrl_VideoTrimChanged(object? sender, (double TrimStart, double TrimEnd) e)
+    {
+        if (_currentProject == null) return;
+        _workspaceService.SaveProject(_currentProject);
+        TxtMiniStatus.Text = $"•  Đã cắt video: {e.TrimStart:0.00}s → {e.TrimEnd:0.00}s (còn {e.TrimEnd - e.TrimStart:0.00}s)";
     }
 
     private void ListSegments_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1458,9 +1671,9 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         var speed = Math.Round(SliderPlaySpeed.Value, 1);
         TxtPlaySpeedVal.Text = $"{speed:0.0}x";
-        if (_vlcPlayer != null)
+        if (_flyleafPlayer != null)
         {
-            try { _vlcPlayer.SetRate((float)speed); } catch { }
+            try { _flyleafPlayer.Speed = speed; } catch { }
         }
     }
 
@@ -1608,14 +1821,13 @@ public partial class MainWindow : Window
             EmptyVideoState.Visibility = Visibility.Collapsed;
             BtnHeaderImportEmpty.Visibility = Visibility.Collapsed;
             PanelVideoLoadedHeader.Visibility = Visibility.Visible;
-            VideoViewPlayer.Visibility = Visibility.Visible;
+            OpenVideoSource(_currentProject.SourceVideo);
             VideoOverlayCanvas.Visibility = Visibility.Visible;
+            VideoInteractionLayer.Visibility = Visibility.Visible;
 
             TxtVideoFileName.Text = Path.GetFileName(_currentProject.SourceVideo);
             TxtVideoDurHeader.Text = TimeSpan.FromSeconds(_currentProject.VideoDuration).ToString(@"mm\:ss");
             TxtVideoSpecsHeader.Text = $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
-
-            await OpenVideoSourceAsync(_currentProject.SourceVideo, autoPlay: false);
 
             BindSegmentsToUi(reloadTimelineCache: true);
             UpdateTimecodeDisplay(0);

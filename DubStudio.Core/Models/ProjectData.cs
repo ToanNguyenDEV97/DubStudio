@@ -36,4 +36,7 @@ public class ProjectData
 
     /// <summary>Từ điển phát âm (mỗi dòng 1 cặp: "từ gốc = cách đọc"), áp dụng trước khi gọi TTS.</summary>
     public string PronunciationDictionary { get; set; } = string.Empty;
+    /// <summary>Độ trễ (giây) để đồng bộ giọng lồng với video, có thể âm hoặc dương.</summary>
+    public double TrimStart { get; set; } = 0;
+    public double TrimEnd { get; set; } = 0; // <= 0 nghĩa là dùng hết VideoDuration
 }
