@@ -397,6 +397,7 @@
                                             <ComboBox x:Name="CmbQuickAiProvider" Grid.Column="1" SelectionChanged="CmbQuickAiProvider_SelectionChanged">
                                                 <ComboBoxItem Tag="Gemini" Content="Google Gemini API" IsSelected="True"/>
                                                 <ComboBoxItem Tag="OpenAiCompatible" Content="OpenAI-Compatible"/>
+                                                <ComboBoxItem Tag="FreeWeb" Content="Dịch miễn phí (0đ · Không cần Key)"/>
                                             </ComboBox>
                                         </Grid>
 

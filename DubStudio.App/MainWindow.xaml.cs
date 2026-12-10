@@ -24,6 +24,12 @@ public partial class MainWindow : Window
 {
     private readonly WorkspaceService _workspaceService = new();
     private readonly System.Windows.Media.MediaPlayer _audioPreviewPlayer = new();
+    private readonly System.Windows.Media.MediaPlayer _liveDubPlayer = new();
+    private int _activeLiveDubSegmentId = -1;
+    private bool _liveDubEnded;
+    private double _pendingLiveDubSeekSec;
+    private bool _dubTrackMuted;
+    private int _lastAppliedOrigVol = -1;
     private readonly DispatcherTimer _playbackTimer;
 
     private AppConfig _config;
@@ -65,6 +71,23 @@ public partial class MainWindow : Window
         _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         _playbackTimer.Tick += PlaybackTimer_Tick;
 
+        _liveDubPlayer.MediaOpened += (_, _) =>
+        {
+            if (_pendingLiveDubSeekSec > 0.05 && _liveDubPlayer.NaturalDuration.HasTimeSpan)
+            {
+                double maxPos = Math.Max(0, _liveDubPlayer.NaturalDuration.TimeSpan.TotalSeconds - 0.05);
+                _liveDubPlayer.Position = TimeSpan.FromSeconds(Math.Min(_pendingLiveDubSeekSec, maxPos));
+            }
+            _pendingLiveDubSeekSec = 0;
+        };
+        _liveDubPlayer.MediaEnded += (_, _) => _liveDubEnded = true;
+        _audioPreviewPlayer.Volume = 1.0;
+        _audioPreviewPlayer.MediaFailed += (_, e) =>
+            Dispatcher.BeginInvoke(() => MessageBox.Show($"Lỗi phát audio: {e.ErrorException?.Message}"));
+
+        _liveDubPlayer.MediaFailed += (_, e) =>
+            Dispatcher.BeginInvoke(() => TxtMiniStatus.Text = $"•  Lỗi phát thuyết minh: {e.ErrorException?.Message}");
+
         TimelineCtrl.SeekRequested += TimelineCtrl_SeekRequested;
         TimelineCtrl.SegmentSelected += TimelineCtrl_SegmentSelected;
         TimelineCtrl.SegmentTimingChanged += TimelineCtrl_SegmentTimingChanged;
@@ -84,11 +107,22 @@ public partial class MainWindow : Window
         TimelineCtrl.VideoClipReordered += TimelineCtrl_VideoClipReordered;
         TimelineCtrl.VideoClipChanged += TimelineCtrl_VideoClipChanged;
         TimelineCtrl.VideoClipActionRequested += TimelineCtrl_VideoClipActionRequested;
+
         TimelineCtrl.DubAudioToggled += (s, on) =>
         {
-            if (!on) StopAudioPreview();
+            _dubTrackMuted = !on;
+            if (_dubTrackMuted)
+            {
+                StopAudioPreview();
+                StopLiveDubAudio();
+            }
+            else if (_isPlaying)
+            {
+                SyncLiveDubAudio(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
+            }
             TxtMiniStatus.Text = on ? "•  Đã bật track thuyết minh" : "•  Đã tắt track thuyết minh";
         };
+
         TimelineCtrl.SubtitleTrackToggled += (s, on) => { _activeStyle.IsVisible = on; ChkShowLiveSub.IsChecked = on; ToolText.IsChecked = on; UpdateLiveSubtitle(TimelineCtrl.CurrentTime); };
         TimelineCtrl.BlurTrackToggled += (s, on) => ToggleBlurOverlay(on);
         TimelineCtrl.OriginalAudioToggled += (s, on) =>
@@ -544,7 +578,13 @@ public partial class MainWindow : Window
         {
             _currentProject.SourceLang = GetSelectedSourceLang();
             _currentProject.DefaultVoice = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
-            await _pipeline.TranscribeAsync(_currentProject, CreateProgress());
+            bool mergeShort = ChkMergeSentences.IsEnabled && ChkMergeSentences.IsChecked == true;
+
+            await _pipeline.TranscribeAsync(
+                _currentProject,
+                CreateProgress(),
+                mergeShortSentences: mergeShort);
+
             BindSegmentsToUi();
             UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
         }
@@ -604,6 +644,47 @@ public partial class MainWindow : Window
             RefreshAllCounters();
         }
     }
+    private void AssignVoicesForProject(string defaultVoiceId, bool onlyEmptyVoice = false)
+    {
+        if (_currentProject == null || _currentProject.Segments.Count == 0)
+            return;
+
+        bool isMultiVoice = RadMultiVoice.IsChecked == true;
+        var availableVoices = AiProviderFactory.CreateTtsProvider(_config).GetAvailableVoices();
+
+        if (!isMultiVoice)
+        {
+            foreach (var seg in _currentProject.Segments)
+            {
+                if (!onlyEmptyVoice || string.IsNullOrWhiteSpace(seg.VoiceId))
+                    seg.VoiceId = defaultVoiceId;
+            }
+            return;
+        }
+
+        if (onlyEmptyVoice)
+        {
+            var targets = _currentProject.Segments
+                .Where(s => string.IsNullOrWhiteSpace(s.VoiceId))
+                .ToList();
+
+            if (targets.Count > 0)
+                SpeakerVoiceAssigner.AssignVoices(targets, availableVoices, defaultVoiceId, multiVoiceMode: true);
+        }
+        else
+        {
+            var voiceMap = SpeakerVoiceAssigner.AssignVoices(
+                _currentProject.Segments,
+                availableVoices,
+                defaultVoiceId,
+                multiVoiceMode: true);
+
+            if (voiceMap.Count > 1)
+                TxtMiniStatus.Text = $"•  Đa giọng đọc: đã phân {voiceMap.Count} nhân vật theo {availableVoices.Count} giọng sẵn có";
+        }
+
+        _workspaceService.SaveProject(_currentProject);
+    }
 
     private async void BtnTtsAll_Click(object sender, RoutedEventArgs e)
     {
@@ -613,7 +694,8 @@ public partial class MainWindow : Window
         try
         {
             var voiceId = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
-            foreach (var seg in _currentProject.Segments) seg.VoiceId = voiceId;
+            AssignVoicesForProject(voiceId, onlyEmptyVoice: false);
+
             SyncInputsToProject();
             await _pipeline.SynthesizeAllAsync(_currentProject, onlyMissing: false, _maxDubSpeed, CreateProgress());
             if (_config.AutoShortenOverflowAfterTts && _currentProject.Segments.Any(s => s.Status == "overflow"))
@@ -639,8 +721,7 @@ public partial class MainWindow : Window
         try
         {
             var voiceId = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
-            foreach (var seg in _currentProject.Segments)
-                if (string.IsNullOrWhiteSpace(seg.VoiceId)) seg.VoiceId = voiceId;
+            AssignVoicesForProject(voiceId, onlyEmptyVoice: true);
 
             SyncInputsToProject();
             await _pipeline.SynthesizeAllAsync(_currentProject, onlyMissing: true, _maxDubSpeed, CreateProgress());
@@ -696,15 +777,20 @@ public partial class MainWindow : Window
         {
             _currentProject.SourceLang = GetSelectedSourceLang();
             SyncInputsToProject();
-            _currentProject.DefaultVoice = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
+            var voiceId = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
+            _currentProject.DefaultVoice = voiceId;
+            bool mergeShort = ChkMergeSentences.IsEnabled && ChkMergeSentences.IsChecked == true;
 
             var progress = CreateProgress();
-            await _pipeline.TranscribeAsync(_currentProject, progress);
+            await _pipeline.TranscribeAsync(_currentProject, progress, mergeShortSentences: mergeShort);
             BindSegmentsToUi();
 
             await _pipeline.TranslateAsync(_currentProject, onlyMissing: false, progress);
             SyncFilmProfileFromProject();
             RefreshAllCounters();
+
+            // Phân giọng (1 giọng hoặc Đa giọng) trước khi chạy TTS
+            AssignVoicesForProject(voiceId, onlyEmptyVoice: false);
 
             await _pipeline.SynthesizeAllAsync(_currentProject, onlyMissing: false, _maxDubSpeed, progress);
             if (_config.AutoShortenOverflowAfterTts && _currentProject.Segments.Any(s => s.Status == "overflow"))
@@ -730,34 +816,53 @@ public partial class MainWindow : Window
 
         PauseVideo();
         StopAudioPreview();
-        SetBusy(true, "Đang xuất video hoàn chỉnh...");
+
+        var exportDlg = new ExportVideoWindow(
+            _currentProject,
+            _config,
+            _activeStyle,
+            SliderOrigVol.Value,
+            SliderDubVol.Value,
+            GetEditedTotalDuration())
+        {
+            Owner = this
+        };
+
+        if (exportDlg.ShowDialog() != true)
+            return;
+
+        var opts = exportDlg.ResultOptions;
+
+        // Đồng bộ lại 2 thanh âm lượng nếu người dùng chỉnh ngay trong hộp thoại xuất
+        SliderOrigVol.Value = opts.OrigVolume;
+        SliderDubVol.Value = opts.DubVolume;
+
+        SetBusy(true, $"Đang xuất video ({opts.ContainerFormat.ToUpperInvariant()} · {opts.VideoCodec})...");
         try
         {
-            var (outMp4, outSrt) = await _pipeline.ExportVideoAsync(
+            var (outVideo, outSrt) = await _pipeline.ExportVideoAsync(
                 _currentProject,
-                SliderOrigVol.Value,
-                SliderDubVol.Value,
+                opts.OrigVolume,
+                opts.DubVolume,
                 CreateProgress(),
                 subtitleStyle: _activeStyle,
-                burnSubtitles: _activeStyle.IsVisible);
+                burnSubtitles: opts.BurnSubtitles,
+                exportOptions: opts);
 
-            string finalVideoDisplay = outMp4;
-            string finalSrtDisplay = outSrt;
-            if (!string.IsNullOrWhiteSpace(_config.CustomExportDirectory))
+            if (opts.OpenFolderAfterExport && File.Exists(outVideo))
             {
-                Directory.CreateDirectory(_config.CustomExportDirectory);
-                var baseName = Path.GetFileNameWithoutExtension(_currentProject.SourceVideo);
-                var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                var targetMp4 = Path.Combine(_config.CustomExportDirectory, $"{baseName}_dub_{stamp}.mp4");
-                var targetSrt = Path.Combine(_config.CustomExportDirectory, $"{baseName}_dub_{stamp}.srt");
-                File.Copy(outMp4, targetMp4, overwrite: true);
-                if (File.Exists(outSrt)) File.Copy(outSrt, targetSrt, overwrite: true);
-                finalVideoDisplay = targetMp4;
-                finalSrtDisplay = targetSrt;
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{outVideo}\"")
+                {
+                    UseShellExecute = true
+                });
             }
 
+            var srtLine = !string.IsNullOrWhiteSpace(outSrt) && File.Exists(outSrt)
+                ? $"\nPhụ đề: {outSrt}"
+                : string.Empty;
+
             MessageBox.Show(
-                $"Xuất thành công!\n\nVideo: {finalVideoDisplay}\nPhụ đề: {finalSrtDisplay}",
+                $"Xuất thành công!\n\nVideo: {outVideo}{srtLine}",
                 "DubStudio — Hoàn tất",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -833,6 +938,10 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded || _config == null) return;
         var tag = (CmbQuickAiProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
+
+        if (CmbQuickModel != null)
+            CmbQuickModel.IsEnabled = !string.Equals(tag, "FreeWeb", StringComparison.OrdinalIgnoreCase);
+
         if (_config.TranslatorProviderType != tag)
         {
             _config.TranslatorProviderType = tag;
@@ -1142,6 +1251,7 @@ public partial class MainWindow : Window
         _compareOriginal = BtnCompareOrig.IsChecked == true;
         SyncBlurBoxVisualFromProject();
         UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
+        SyncLiveDubAudio(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
     }
 
     // =========================================================================
@@ -1275,12 +1385,119 @@ public partial class MainWindow : Window
     {
         _audioPreviewPlayer.Stop();
         _audioPreviewPlayer.Close();
+        StopLiveDubAudio();
+    }
+    private void StopLiveDubAudio()
+    {
+        _activeLiveDubSegmentId = -1;
+        _liveDubEnded = false;
+        _pendingLiveDubSeekSec = 0;
+        try
+        {
+            _liveDubPlayer.Stop();
+            _liveDubPlayer.Close();
+        }
+        catch { }
+    }
+    private void ApplyOriginalAudioVolume(VideoClipItem? activeClip, bool isDubSpeaking)
+    {
+        if (_flyleafPlayer == null) return;
+
+        bool muteOrig = !_compareOriginal && (_origTrackMuted || activeClip?.IsMuted == true);
+        _flyleafPlayer.Audio.Mute = muteOrig;
+
+        int targetVol;
+        if (_compareOriginal)
+        {
+            targetVol = 100;
+        }
+        else
+        {
+            double baseSlider = SliderOrigVol?.Value ?? 0.2;
+            // Khi có giọng thuyết minh đang đọc, tự hạ thêm âm lượng nền gốc (Live Ducking)
+            double duckFactor = isDubSpeaking ? 0.45 : 1.0;
+            targetVol = Math.Clamp((int)Math.Round(baseSlider * 100.0 * duckFactor), 0, 100);
+        }
+
+        if (_lastAppliedOrigVol != targetVol)
+        {
+            _flyleafPlayer.Audio.Volume = targetVol;
+            _lastAppliedOrigVol = targetVol;
+        }
+    }
+    private void SyncLiveDubAudio(double timelineSec, VideoClipItem? activeClip)
+    {
+        if (!_isPlaying || _currentProject == null || _compareOriginal || _dubTrackMuted)
+        {
+            if (_activeLiveDubSegmentId != -1)
+                StopLiveDubAudio();
+            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false);
+            return;
+        }
+
+        // Tìm câu thuyết minh đang phủ tại vị trí Playhead
+        var activeSeg = _currentProject.Segments.FirstOrDefault(s =>
+        {
+            if (string.IsNullOrWhiteSpace(s.AudioFile)) return false;
+            double audioDur = s.TtsDuration > 0 ? s.TtsDuration : s.SlotDuration;
+            return timelineSec >= s.Start - 0.02 && timelineSec < s.Start + audioDur - 0.02;
+        });
+
+        if (activeSeg == null)
+        {
+            if (_activeLiveDubSegmentId != -1)
+                StopLiveDubAudio();
+            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false);
+            return;
+        }
+
+        ApplyOriginalAudioVolume(activeClip, isDubSpeaking: true);
+
+        double targetSpeed = Math.Round(SliderPlaySpeed.Value, 1);
+        double targetVol = Math.Clamp(SliderDubVol.Value, 0.0, 1.0);
+
+        if (activeSeg.Id != _activeLiveDubSegmentId)
+        {
+            var fullPath = Path.Combine(_currentProject.WorkspaceDir, activeSeg.AudioFile!);
+            if (!File.Exists(fullPath))
+            {
+                StopLiveDubAudio();
+                return;
+            }
+
+            StopLiveDubAudio();
+            _activeLiveDubSegmentId = activeSeg.Id;
+            _liveDubEnded = false;
+            _pendingLiveDubSeekSec = Math.Max(0, timelineSec - activeSeg.Start);
+
+            _liveDubPlayer.Open(new Uri(fullPath));
+            _liveDubPlayer.Volume = targetVol;
+            _liveDubPlayer.SpeedRatio = targetSpeed;
+            _liveDubPlayer.Play();
+            return;
+        }
+
+        // Đang phát đúng câu hiện tại: đồng bộ âm lượng, tốc độ và chống trôi nhịp
+        _liveDubPlayer.Volume = targetVol;
+        if (Math.Abs(_liveDubPlayer.SpeedRatio - targetSpeed) > 0.05)
+            _liveDubPlayer.SpeedRatio = targetSpeed;
+
+        if (!_liveDubEnded && _liveDubPlayer.NaturalDuration.HasTimeSpan)
+        {
+            double expectedOffset = Math.Max(0, timelineSec - activeSeg.Start);
+            double actualOffset = _liveDubPlayer.Position.TotalSeconds;
+            double maxOffset = Math.Max(0, _liveDubPlayer.NaturalDuration.TimeSpan.TotalSeconds - 0.08);
+
+            if (Math.Abs(expectedOffset - actualOffset) > 0.35 && expectedOffset < maxOffset)
+                _liveDubPlayer.Position = TimeSpan.FromSeconds(expectedOffset);
+        }
     }
 
     private void PauseVideo()
     {
         _isPlaying = false;
         _playbackTimer.Stop();
+        StopLiveDubAudio();
         try { _flyleafPlayer?.Pause(); } catch { }
         IconPlayPause.Data = (Geometry)FindResource("IconPlay");
     }
@@ -1319,6 +1536,8 @@ public partial class MainWindow : Window
         _isPlaying = true;
         _playbackTimer.Start();
         IconPlayPause.Data = (Geometry)FindResource("IconPause");
+
+        SyncLiveDubAudio(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
     }
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
@@ -1341,8 +1560,6 @@ public partial class MainWindow : Window
             _lastPlaybackTimelineSec <= c.TimelineEnd + 0.08)
             ?? ordered.FirstOrDefault(c => sourcePos >= c.SourceStart - 0.1 && sourcePos <= c.SourceEnd + 0.1)
             ?? ordered[0];
-
-        _flyleafPlayer.Audio.Mute = _origTrackMuted || activeClip.IsMuted;
 
         // Khi chạy chạm cuối đoạn clip hiện tại -> tự nhảy sang đoạn kế tiếp hoặc dừng
         if (sourcePos >= activeClip.SourceEnd - 0.04)
@@ -1374,6 +1591,8 @@ public partial class MainWindow : Window
         TimelineCtrl.CurrentTime = timelinePos;
         UpdateTimecodeDisplay(timelinePos);
         UpdateLiveSubtitle(timelinePos);
+
+        SyncLiveDubAudio(timelinePos, activeClip);
     }
 
     private void UpdateTimecodeDisplay(double currentSec)
@@ -1438,6 +1657,8 @@ public partial class MainWindow : Window
 
                 var v = _flyleafPlayer.Video;
                 TxtMiniStatus.Text = $"•  VP: {_flyleafConfig.Video.VideoProcessor} | {v.Codec} {v.PixelFormat} | Zoom gốc: {_flyleafBaseZoom}";
+                _lastAppliedOrigVol = -1;
+                ApplyOriginalAudioVolume(null, false);
             });
         };
 
@@ -1495,6 +1716,7 @@ public partial class MainWindow : Window
     private void DisposeFlyleaf()
     {
         _playbackTimer.Stop();
+        StopLiveDubAudio();
         try
         {
             if (_flyleafPlayer != null)
@@ -1511,6 +1733,7 @@ public partial class MainWindow : Window
     private void SeekVideoTo(double seconds)
     {
         if (_currentProject == null || _flyleafPlayer == null || !_hasVideoLoaded) return;
+        StopLiveDubAudio();
         double totalDur = GetEditedTotalDuration();
         double clamped = Math.Clamp(seconds, 0, Math.Max(0, totalDur));
 
@@ -2303,6 +2526,8 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         TxtOrigVol.Text = $"{SliderOrigVol.Value * 100:0}%";
         TxtDubVol.Text = $"{SliderDubVol.Value * 100:0}%";
+        ApplyOriginalAudioVolume(FindClipAtTimeline(TimelineCtrl.CurrentTime), _activeLiveDubSegmentId != -1);
+        _liveDubPlayer.Volume = Math.Clamp(SliderDubVol.Value, 0.0, 1.0);
     }
 
     private void SliderPlaySpeed_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -2312,7 +2537,9 @@ public partial class MainWindow : Window
         TxtPlaySpeedVal.Text = $"{speed:0.0}x";
         if (_flyleafPlayer != null)
         {
-            try { _flyleafPlayer.Speed = speed; } catch { }
+            try { _flyleafPlayer.Speed = speed;
+                  _liveDubPlayer.SpeedRatio = speed;
+                } catch { }
         }
     }
 

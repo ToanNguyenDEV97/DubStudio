@@ -85,18 +85,30 @@ public class DubbingPipeline
     }
 
     public async Task TranscribeAsync(
-        ProjectData project, IProgress<string>? progress = null, CancellationToken ct = default)
+        ProjectData project,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        bool mergeShortSentences = true)
     {
         var wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
         var result = await _transcriber.TranscribeAsync(wav16k, project.SourceLang, progress, ct);
 
+        int rawCount = result.Segments.Count;
+        var finalSegments = mergeShortSentences
+            ? SubtitleMerger.MergeShortSegments(result.Segments)
+            : result.Segments;
+
         project.SourceLang = result.DetectedLanguage;
-        project.Segments = new ObservableCollection<SegmentItem>(result.Segments);
+        project.Segments = new ObservableCollection<SegmentItem>(finalSegments);
         foreach (var seg in project.Segments)
             seg.VoiceId = project.DefaultVoice;
 
         _workspaceService.SaveProject(project);
-        progress?.Report($"Hoàn tất tách {project.Segments.Count} đoạn thoại (ngôn ngữ: {project.SourceLang}).");
+
+        var mergeNote = mergeShortSentences && rawCount != project.Segments.Count
+            ? $" (gộp từ {rawCount} mảnh thô)"
+            : string.Empty;
+        progress?.Report($"Hoàn tất tách {project.Segments.Count} đoạn thoại{mergeNote} · ngôn ngữ: {project.SourceLang}.");
     }
 
     private static string BuildCombinedContext(ProjectData project)
@@ -212,7 +224,26 @@ public class DubbingPipeline
         var voiceId = string.IsNullOrWhiteSpace(seg.VoiceId) ? project.DefaultVoice : seg.VoiceId;
 
         var spokenText = PronunciationProcessor.Apply(seg.TranslatedText, project.PronunciationDictionary);
-        await _ttsProvider.SynthesizeToFileAsync(spokenText, voiceId, rawAudio, ct);
+
+        const int maxAttempts = 4;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            try
+            {
+                await _ttsProvider.SynthesizeToFileAsync(spokenText, voiceId, rawAudio, ct);
+                break;
+            }
+            catch (Exception ex) when (attempt < maxAttempts && !ct.IsCancellationRequested &&
+                (ex is System.Net.WebSockets.WebSocketException
+                 || ex is IOException
+                 || ex is HttpRequestException
+                 || ex is TimeoutException
+                 || ex.Message.Contains("WebSocket", StringComparison.OrdinalIgnoreCase)))
+            {
+                // Giãn cách 1.2s -> 2.4s -> 3.6s để máy chủ Edge TTS nhả giới hạn
+                await Task.Delay(attempt * 1200, ct);
+            }
+        }
         var actualDur = await _ffmpeg.TrimSilenceAndConvertAsync(rawAudio, trimWav, ct);
 
         var speedCap = Math.Clamp(maxSafeSpeed, 1.0, 2.0);
@@ -373,48 +404,6 @@ public class DubbingPipeline
         return remaining;
     }
 
-    public async Task<(string OutputVideo, string OutputSrt)> ExportVideoAsync(
-        ProjectData project,
-        double origVolume,
-        double dubVolume,
-        IProgress<string>? progress = null,
-        CancellationToken ct = default)
-    {
-        var dubWav = Path.Combine(project.WorkspaceDir, "audio", "dub_track.wav");
-        var outMp4 = Path.Combine(project.WorkspaceDir, "output.mp4");
-        var outSrt = Path.Combine(project.WorkspaceDir, "output.srt");
-
-        progress?.Report("Đang kiểm tra bộ tách âm thanh...");
-        var sep = await _separator.SeparateAsync(
-            Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav"),
-            Path.Combine(project.WorkspaceDir, "audio"),
-            progress,
-            ct);
-
-        progress?.Report("Đang ghép track lồng tiếng vào đúng từng mốc thời gian...");
-        await _ffmpeg.BuildDubTrackAsync(project.Segments, project.WorkspaceDir, project.VideoDuration, dubWav, ct);
-
-        PixelBox? blurBox = null;
-        if (project.BlurEnabled && project.VideoWidth > 0 && project.VideoHeight > 0)
-        {
-            int bx = Math.Clamp((int)Math.Round(project.BlurX * project.VideoWidth), 0, project.VideoWidth - 16);
-            int by = Math.Clamp((int)Math.Round(project.BlurY * project.VideoHeight), 0, project.VideoHeight - 16);
-            int bw = Math.Clamp((int)Math.Round(project.BlurW * project.VideoWidth), 16, project.VideoWidth - bx);
-            int bh = Math.Clamp((int)Math.Round(project.BlurH * project.VideoHeight), 16, project.VideoHeight - by);
-            blurBox = new PixelBox(bx, by, bw, bh);
-        }
-
-        progress?.Report(blurBox != null
-            ? "Đang áp hiệu ứng làm mờ phụ đề gốc và xuất video..."
-            : "Đang trộn âm thanh và xuất video + phụ đề SRT...");
-
-        await _ffmpeg.ExportFinalVideoAsync(
-                project.SourceVideo, dubWav, outMp4, origVolume, dubVolume, sep.BgmPath, blurBox, ct: ct);
-        await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct);
-
-        progress?.Report($"Xuất thành công: {outMp4}");
-        return (outMp4, outSrt);
-    }
     private static int ResolveTtsConcurrency(int configured)
     {
         if (configured > 0)
@@ -422,6 +411,20 @@ public class DubbingPipeline
 
         return HardwareInfoService.Detect().RecommendedTtsConcurrency;
     }
+
+    private static bool HasEditedVideoClips(ProjectData project)
+    {
+        if (project.VideoClips.Count == 0) return false;
+        if (project.VideoClips.Count > 1) return true;
+
+        var single = project.VideoClips[0];
+        return single.SourceStart > 0.02
+            || Math.Abs(single.SourceEnd - project.VideoDuration) > 0.05
+            || Math.Abs(single.Speed - 1.0) > 0.005
+            || single.IsFlippedH
+            || single.IsMuted;
+    }
+
     public async Task<(string OutputVideo, string OutputSrt)> ExportVideoAsync(
         ProjectData project,
         double origVolume,
@@ -429,25 +432,55 @@ public class DubbingPipeline
         IProgress<string>? progress = null,
         CancellationToken ct = default,
         SubtitleStyle? subtitleStyle = null,
-        bool burnSubtitles = false)
+        bool burnSubtitles = false,
+        ExportOptions? exportOptions = null)
     {
+        project.EnsureVideoClipsInitialized();
+        bool isVideoEdited = HasEditedVideoClips(project);
+        double targetDuration = project.VideoClips.Count > 0
+            ? project.VideoClips.Max(c => c.TimelineEnd)
+            : project.VideoDuration;
+
         var dubWav = Path.Combine(project.WorkspaceDir, "audio", "dub_track.wav");
-        var outMp4 = Path.Combine(project.WorkspaceDir, "output.mp4");
-        var outSrt = Path.Combine(project.WorkspaceDir, "output.srt");
         var outAss = Path.Combine(project.WorkspaceDir, "output.ass");
 
-        progress?.Report("Đang kiểm tra bộ tách âm thanh...");
-        var sep = await _separator.SeparateAsync(
-            Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav"),
-            Path.Combine(project.WorkspaceDir, "audio"),
-            progress,
-            ct);
+        string outVideo;
+        string outSrt;
+        if (exportOptions != null && !string.IsNullOrWhiteSpace(exportOptions.OutputDirectory))
+        {
+            Directory.CreateDirectory(exportOptions.OutputDirectory);
+            outVideo = exportOptions.GetFullVideoPath();
+            outSrt = exportOptions.GetFullSrtPath();
+        }
+        else
+        {
+            outVideo = Path.Combine(project.WorkspaceDir, "output.mp4");
+            outSrt = Path.Combine(project.WorkspaceDir, "output.srt");
+        }
+
+        double effectiveOrigVol = exportOptions?.OrigVolume ?? origVolume;
+        double effectiveDubVol = exportOptions?.DubVolume ?? dubVolume;
+        bool effectiveBurnSub = exportOptions?.BurnSubtitles ?? burnSubtitles;
+        bool effectiveApplyBlur = exportOptions?.ApplyBlurBox ?? project.BlurEnabled;
+        bool effectiveExportSrt = exportOptions?.ExportSrt ?? true;
+
+        string? bgmPath = null;
+        if (!isVideoEdited)
+        {
+            progress?.Report("Đang kiểm tra bộ tách âm thanh...");
+            var sep = await _separator.SeparateAsync(
+                Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav"),
+                Path.Combine(project.WorkspaceDir, "audio"),
+                progress,
+                ct);
+            bgmPath = sep.BgmPath;
+        }
 
         progress?.Report("Đang ghép track lồng tiếng vào đúng từng mốc thời gian...");
-        await _ffmpeg.BuildDubTrackAsync(project.Segments, project.WorkspaceDir, project.VideoDuration, dubWav, ct);
+        await _ffmpeg.BuildDubTrackAsync(project.Segments, project.WorkspaceDir, targetDuration, dubWav, ct);
 
         PixelBox? blurBox = null;
-        if (project.BlurEnabled && project.VideoWidth > 0 && project.VideoHeight > 0)
+        if (effectiveApplyBlur && project.BlurEnabled && project.VideoWidth > 0 && project.VideoHeight > 0)
         {
             int bx = Math.Clamp((int)Math.Round(project.BlurX * project.VideoWidth), 0, project.VideoWidth - 16);
             int by = Math.Clamp((int)Math.Round(project.BlurY * project.VideoHeight), 0, project.VideoHeight - 16);
@@ -457,7 +490,7 @@ public class DubbingPipeline
         }
 
         string? assPathToBurn = null;
-        if (burnSubtitles && (subtitleStyle == null || subtitleStyle.IsVisible))
+        if (effectiveBurnSub && project.Segments.Count > 0 && (subtitleStyle == null || subtitleStyle.IsVisible))
         {
             progress?.Report("Đang tạo file phụ đề cứng .ass theo kiểu chữ đã thiết lập...");
             await AssSubtitleGenerator.WriteFromSegmentsAsync(
@@ -470,28 +503,27 @@ public class DubbingPipeline
             assPathToBurn = outAss;
         }
 
-        progress?.Report((blurBox != null, assPathToBurn != null) switch
-        {
-            (true, true) => "Đang làm mờ sub gốc, đóng phụ đề cứng .ass và xuất video...",
-            (true, false) => "Đang làm mờ phụ đề gốc và xuất video...",
-            (false, true) => "Đang đóng phụ đề cứng .ass và xuất video...",
-            _ => "Đang trộn âm thanh và xuất video + phụ đề SRT..."
-        });
+        progress?.Report("Đang mã hóa và xuất video hoàn chỉnh...");
 
         await _ffmpeg.ExportFinalVideoAsync(
             project.SourceVideo,
             dubWav,
-            outMp4,
-            origVolume,
-            dubVolume,
-            sep.BgmPath,
+            outVideo,
+            effectiveOrigVol,
+            effectiveDubVol,
+            bgmPath,
             blurBox,
             assPathToBurn,
-            ct);
+            ct,
+            videoClips: project.VideoClips,
+            exportOptions: exportOptions);
 
-        await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct);
+        if (effectiveExportSrt && project.Segments.Count > 0)
+            await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct);
+        else
+            outSrt = string.Empty;
 
-        progress?.Report($"Xuất thành công: {outMp4}");
-        return (outMp4, outSrt);
+        progress?.Report($"Xuất thành công: {outVideo}");
+        return (outVideo, outSrt);
     }
 }

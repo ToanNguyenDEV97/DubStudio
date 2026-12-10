@@ -8,7 +8,7 @@ public class SegmentItem : ObservableObject
     private int _id;
     private double _start;
     private double _end;
-    private string _speaker = "SPEAKER_01";
+    private string _speaker = string.Empty;
     private string _voiceId = "vi-VN-NamMinhNeural";
     private string _originalText = string.Empty;
     private string _translatedText = string.Empty;

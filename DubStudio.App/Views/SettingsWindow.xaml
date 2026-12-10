@@ -176,12 +176,13 @@
                             <TextBlock Text="NGUỒN TẠO GIỌNG ĐỌC (TTS)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
 
                             <ComboBox x:Name="CmbTtsProvider" SelectionChanged="CmbTtsProvider_SelectionChanged" Margin="0,0,0,10">
-                                <ComboBoxItem Content="Edge-TTS C# Native (Miễn phí · Không cần Python)" Tag="EdgeCli"/>
-                                <ComboBoxItem Content="Local AI HTTP (Fish Speech / VieNeu-TTS / F5-TTS / OpenAI)" Tag="LocalHttp"/>
+                                <ComboBoxItem Content="Edge-TTS C# Native (Online miễn phí · Không cần tải model)" Tag="EdgeCli"/>
+                                <ComboBoxItem Content="Local AI HTTP (Fish Speech / VieNeu Server / F5-TTS / OpenAI)" Tag="LocalHttp"/>
+                                <ComboBoxItem Content="VieNeu-TTS v3 (Offline tích hợp · 48 kHz · 25 giọng · Không cần Python)" Tag="VieNeuSidecar"/>
                             </ComboBox>
 
+                            <!-- Khối cấu hình Local AI HTTP -->
                             <StackPanel x:Name="PanelLocalTts" Visibility="Collapsed" Margin="0,0,0,8">
-                                <!-- Chuẩn giao thức + 4 Preset điền nhanh -->
                                 <DockPanel Margin="0,0,0,6">
                                     <TextBlock Text="Chuẩn kết nối Local TTS" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
@@ -248,7 +249,6 @@
                                 <TextBlock Text="Lời thoại file giọng mẫu (Reference Text)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
                                 <TextBox x:Name="TxtLocalTtsRefText" Margin="0,0,0,10" ToolTip="Gõ chính xác câu nói có trong file giọng mẫu"/>
 
-                                <!-- Nút Nghe thử & Kiểm tra kết nối -->
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                                         <Button x:Name="BtnTestLocalTts"
@@ -274,6 +274,71 @@
                                 </DockPanel>
                             </StackPanel>
 
+                            <!-- Khối cấu hình VieNeu-TTS v3 Offline Sidecar -->
+                            <Border x:Name="PanelVieNeuSidecar" Visibility="Collapsed" Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock Text="CẤU HÌNH VIENEU-TTS V3 OFFLINE" FontSize="10.5" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
+                                        <Button x:Name="BtnGoToModelsTab"
+                                                Content="⬇ Mở tab Mô hình AI để cài đặt"
+                                                Click="BtnGoToModelsTab_Click"
+                                                HorizontalAlignment="Right"
+                                                FontSize="10.5"
+                                                Padding="8,2"/>
+                                    </DockPanel>
+
+                                    <TextBlock Text="Chế độ mô hình chạy trên CPU (ONNX Runtime)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="CmbVieNeuProfile" Margin="0,0,0,8">
+                                        <ComboBoxItem Tag="v3turbo-fp32" Content="v3 Turbo · FP32 (48 kHz — Chuẩn nhất, an toàn mọi CPU)" IsSelected="True"/>
+                                        <ComboBoxItem Tag="v3turbo-int8" Content="v3 Turbo · INT8 (48 kHz — Nhanh hơn 1.6x, cần CPU có VNNI)"/>
+                                        <ComboBoxItem Tag="v3nano" Content="v3 Nano (24 kHz — Siêu nhẹ cho laptop / CPU đời cũ)"/>
+                                    </ComboBox>
+
+                                    <TextBlock Text="File giọng mẫu nhân bản 3–8 giây (để trống để dùng 25 giọng dựng sẵn)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="6"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" x:Name="TxtVieNeuRefAudio"/>
+                                        <Button Grid.Column="2" Content="Chọn file..." Click="BtnBrowseVieNeuRefAudio_Click" Padding="10,4"/>
+                                        <Button Grid.Column="4" Content="Xóa" Click="BtnClearVieNeuRefAudio_Click" Padding="8,4"/>
+                                    </Grid>
+
+                                    <TextBlock Text="Lời thoại file giọng mẫu (tùy chọn — giúp bám sát phát âm hơn)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="TxtVieNeuRefText" Margin="0,0,0,8"/>
+
+                                    <TextBlock Text="Mẹo: Hỗ trợ đọc trộn tiếng Việt – Anh tự nhiên và thẻ cảm xúc [cười], [thở dài], [hắng giọng]."
+                                               TextWrapping="Wrap" FontSize="11" Foreground="#8E8E9B" Margin="0,0,0,10"/>
+
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                            <Button x:Name="BtnTestVieNeuSidecar"
+                                                    Content="▶ Nghe thử VieNeu v3"
+                                                    Click="BtnTestVieNeuSidecar_Click"
+                                                    Background="#252116"
+                                                    BorderBrush="#7A5E22"
+                                                    Foreground="#F5D06B"
+                                                    Padding="12,5"
+                                                    Margin="0,0,6,0"/>
+                                            <Button Content="⏹ Dừng"
+                                                    Click="BtnStopTestTts_Click"
+                                                    Padding="9,5"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtVieNeuQuickStatus"
+                                                   Text="Cần cài đặt 1 chạm ở tab Mô hình AI trước khi nghe thử."
+                                                   FontSize="11"
+                                                   Foreground="#A1A1AA"
+                                                   VerticalAlignment="Center"
+                                                   Margin="10,0,0,0"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
                             <Border Background="#141418" CornerRadius="6" Padding="10,7" Margin="0,4,0,0">
                                 <TextBlock x:Name="TxtFfmpegStatus" Text="FFmpeg: Đang kiểm tra..." FontSize="11.5" Foreground="#A1A1AA" TextWrapping="Wrap"/>
                             </Border>
@@ -289,6 +354,7 @@
                             <ComboBox x:Name="CmbTranslatorProvider" SelectionChanged="CmbTranslatorProvider_SelectionChanged">
                                 <ComboBoxItem Content="Google Gemini API (Khuyên dùng · Hỗ trợ phân tích khung hình)" Tag="Gemini"/>
                                 <ComboBoxItem Content="OpenAI-Compatible (OpenAI, DeepSeek, Groq, OpenRouter, Ollama...)" Tag="OpenAiCompatible"/>
+                                <ComboBoxItem Content="Dịch nhanh miễn phí (Google Web · 0đ · Không cần API Key)" Tag="FreeWeb"/>
                             </ComboBox>
                         </StackPanel>
                     </Border>
@@ -454,6 +520,64 @@
 
                 <!-- ==================== TAB 4: MÔ HÌNH AI ==================== -->
                 <StackPanel x:Name="PanelTabModels" Visibility="Collapsed">
+                    <!-- Thanh tiến trình tải dùng chung cho cả Whisper và VieNeu -->
+                    <Border x:Name="PanelDownloadProgress"
+                            Visibility="Collapsed"
+                            Background="#182026"
+                            BorderBrush="#254E5A"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12"
+                            Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <Button x:Name="BtnCancelDownload" Content="Hủy tải" Click="BtnCancelDownload_Click" DockPanel.Dock="Right" Padding="8,2" FontSize="11"/>
+                                <TextBlock x:Name="TxtDownloadStatus" Text="Đang chuẩn bị tải..." FontSize="11.5" Foreground="#67E8F9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <ProgressBar x:Name="PbModelDownload" Height="8" Minimum="0" Maximum="100" Value="0" Foreground="#22D3EE" Background="#11161A"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Thẻ cài đặt VieNeu-TTS v3 Offline -->
+                    <Border Style="{StaticResource SectionCard}">
+                        <StackPanel>
+                            <TextBlock Text="MÔ HÌNH GIỌNG ĐỌC OFFLINE TIẾNG VIỆT (VIENEU-TTS V3)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
+
+                            <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                        <Button x:Name="BtnInstallVieNeu"
+                                                Content="⬇ Cài đặt 1 chạm"
+                                                Click="BtnInstallVieNeu_Click"
+                                                Background="#252116"
+                                                BorderBrush="#7A5E22"
+                                                Foreground="#F5D06B"
+                                                Padding="12,5"/>
+                                        <Button x:Name="BtnUninstallVieNeu"
+                                                Content="Gỡ bỏ"
+                                                Click="BtnUninstallVieNeu_Click"
+                                                Visibility="Collapsed"
+                                                Background="#2B181A"
+                                                BorderBrush="#7F2D36"
+                                                Foreground="#FCA5A5"
+                                                Padding="10,5"
+                                                Margin="6,0,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="VieNeu-TTS v3 Turbo / Nano (ONNX Runtime)" FontSize="12.5" FontWeight="SemiBold"/>
+                                            <TextBlock Text="(48 kHz · Apache 2.0)" FontSize="11" Foreground="#8E8E9B" Margin="8,2,0,0"/>
+                                        </StackPanel>
+                                        <TextBlock Text="Tự cài môi trường cô lập không cần Python + 25 giọng Bắc/Trung/Nam + nhân bản giọng 3–8 giây."
+                                                   FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
+                                        <TextBlock x:Name="TxtVieNeuInstallStatus" Text="• Chưa cài đặt" FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Thẻ mô hình Whisper Local -->
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel>
                             <TextBlock Text="MÔ HÌNH NHẬN DẠNG GIỌNG NÓI (WHISPER LOCAL)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,8"/>
@@ -499,24 +623,6 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-
-                            <!-- Thanh tiến trình tải model -->
-                            <Border x:Name="PanelDownloadProgress"
-                                    Visibility="Collapsed"
-                                    Background="#182026"
-                                    BorderBrush="#254E5A"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="12"
-                                    Margin="0,4,0,0">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <Button x:Name="BtnCancelDownload" Content="Hủy tải" Click="BtnCancelDownload_Click" DockPanel.Dock="Right" Padding="8,2" FontSize="11"/>
-                                        <TextBlock x:Name="TxtDownloadStatus" Text="Đang chuẩn bị tải..." FontSize="11.5" Foreground="#67E8F9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    </DockPanel>
-                                    <ProgressBar x:Name="PbModelDownload" Height="8" Minimum="0" Maximum="100" Value="0" Foreground="#22D3EE" Background="#11161A"/>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
                     </Border>
 

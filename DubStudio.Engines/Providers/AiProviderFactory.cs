@@ -8,13 +8,31 @@ namespace DubStudio.Engines.Providers;
 
 public static class AiProviderFactory
 {
-    public static ITtsProvider CreateTtsProvider(AppConfig config) =>
-    config.TtsProviderType == "LocalHttp"
-        ? new LocalHttpTtsProvider(config)
-        : new EdgeNativeTtsProvider(); // giữ nguyên nhánh sau dấu ':' cũ của bạn
+    public static ITtsProvider CreateTtsProvider(AppConfig config, string? appDataRoot = null)
+    {
+        var resolvedRoot = !string.IsNullOrWhiteSpace(appDataRoot)
+            ? appDataRoot
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DubStudio");
 
+        return config.TtsProviderType switch
+        {
+            "VieNeuSidecar" => new VieNeuSidecarTtsProvider(
+                resolvedRoot,
+                config.VieNeuProfile,
+                config.VieNeuSidecarPort,
+                config.LocalTtsRefAudioPath,
+                config.LocalTtsRefText),
+            "LocalHttp" => new LocalHttpTtsProvider(config),
+            _ => new EdgeNativeTtsProvider()
+        };
+    }
     public static IContextTranslator CreateTranslator(AppConfig config)
     {
+        if (string.Equals(config.TranslatorProviderType, "FreeWeb", StringComparison.OrdinalIgnoreCase))
+            return new FreeWebTranslator("vi");
+
         if (config.TranslatorProviderType == "OpenAiCompatible")
         {
             return new OpenAiCompatibleTranslator(
@@ -25,6 +43,10 @@ public static class AiProviderFactory
                 config.SendKeyframesForContext,
                 config.MaxRetryCount);
         }
+
+        // Nếu chưa nhập Gemini API Key -> tự dự phòng sang Dịch miễn phí để chạy trọn luồng
+        if (string.IsNullOrWhiteSpace(config.GeminiApiKey))
+            return new FreeWebTranslator("vi");
 
         return new GeminiContextTranslator(
             config.GeminiApiKey,
@@ -39,9 +61,10 @@ public static class AiProviderFactory
         var ffmpeg = new FfmpegService(config.FfmpegPath, config.FfprobePath);
         var transcriber = new WhisperNetTranscriber(workspaceService, config.WhisperModel);
         var translator = CreateTranslator(config);
-        var tts = CreateTtsProvider(config);
+        var tts = CreateTtsProvider(config, workspaceService.AppDataRoot);
         var separator = new PassthroughAudioSeparator();
 
-        return new DubbingPipeline(workspaceService, ffmpeg, transcriber, translator, tts, separator, config.TtsConcurrency);
+        int effectiveConcurrency = config.TtsProviderType == "VieNeuSidecar" ? 1 : config.TtsConcurrency;
+        return new DubbingPipeline(workspaceService, ffmpeg, transcriber, translator, tts, separator, effectiveConcurrency);
     }
 }

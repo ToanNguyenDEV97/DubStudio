@@ -375,13 +375,18 @@ public class FfmpegService
                         File.Exists(Path.Combine(workspaceDir, s.AudioFile)))
             .ToList();
 
+        // Cho phép xuất bản dựng video thuần khi người dùng chưa tạo giọng thuyết minh
         if (validSegs.Count == 0)
-            throw new InvalidOperationException("Chưa có đoạn âm thanh lồng tiếng nào để ghép.");
+        {
+            if (File.Exists(outDubWav))
+                File.Delete(outDubWav);
+            return;
+        }
 
         var args = new List<string>
         {
             "-y",
-            "-f", "lavfi", "-t", Inv(totalDuration),
+            "-f", "lavfi", "-t", Inv(Math.Max(0.1, totalDuration)),
             "-i", "anullsrc=r=44100:cl=stereo"
         };
 
@@ -407,7 +412,7 @@ public class FfmpegService
 
         args.AddRange(new[]
         {
-            "-filter_complex_script", filterScriptPath,
+            "-/filter_complex", filterScriptPath,
             "-map", "[dub]", "-ar", "44100", "-ac", "2",
             outDubWav
         });
@@ -424,80 +429,285 @@ public class FfmpegService
         string? separatedBgmWav = null,
         PixelBox? blurBox = null,
         string? burnSubtitleAssPath = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IEnumerable<VideoClipItem>? videoClips = null,
+        ExportOptions? exportOptions = null)
     {
+        var opts = exportOptions ?? new ExportOptions();
         var hasOrigAudio = await HasAudioStreamAsync(sourceVideo, ct);
-        var filters = new List<string>();
-        var inputs = new List<string> { "-y", "-i", sourceVideo };
+        var orderedClips = videoClips?
+            .Where(c => c.SourceEnd > c.SourceStart + 0.02)
+            .OrderBy(c => c.TimelineStart)
+            .ThenBy(c => c.Id)
+            .ToList();
 
+        bool useClipEdits = false;
+        if (orderedClips is { Count: > 0 })
+        {
+            if (orderedClips.Count > 1)
+            {
+                useClipEdits = true;
+            }
+            else
+            {
+                var single = orderedClips[0];
+                var sourceDuration = await GetMediaDurationAsync(sourceVideo, ct);
+                useClipEdits = single.SourceStart > 0.02
+                    || (sourceDuration > 0 && Math.Abs(single.SourceEnd - sourceDuration) > 0.05)
+                    || Math.Abs(single.Speed - 1.0) > 0.005
+                    || single.IsFlippedH
+                    || single.IsMuted;
+            }
+        }
+
+        bool useSeparatedBgm = !useClipEdits
+            && !string.IsNullOrWhiteSpace(separatedBgmWav)
+            && File.Exists(separatedBgmWav);
+        bool hasDub = !string.IsNullOrWhiteSpace(dubWav) && File.Exists(dubWav);
         bool hasBlur = blurBox != null && blurBox.Width >= 8 && blurBox.Height >= 8;
         bool hasHardSub = !string.IsNullOrWhiteSpace(burnSubtitleAssPath) && File.Exists(burnSubtitleAssPath);
+        bool hasResize = opts.TargetResolution > 0;
+        bool hasCustomFps = opts.TargetFps > 0;
 
-        string videoMap = "0:v:0";
+        var filters = new List<string>();
+        var inputs = new List<string> { "-y", "-i", sourceVideo };
+        int nextInputIdx = 1;
 
-        if (hasBlur && hasHardSub)
+        int bgmInputIdx = -1;
+        if (useSeparatedBgm)
+        {
+            bgmInputIdx = nextInputIdx++;
+            inputs.AddRange(new[] { "-i", separatedBgmWav! });
+        }
+
+        int dubInputIdx = -1;
+        if (hasDub)
+        {
+            dubInputIdx = nextInputIdx++;
+            inputs.AddRange(new[] { "-i", dubWav });
+        }
+
+        // 1. Luồng Video (và Audio gốc) sau khi cắt ghép đa đoạn VideoClips
+        string vCurrent = "[0:v]";
+        string aOrigLabel = "[0:a]";
+
+        if (useClipEdits && orderedClips != null)
+        {
+            AppendVideoClipsFilters(filters, orderedClips, hasOrigAudio);
+            vCurrent = "[v_edited]";
+            if (hasOrigAudio)
+                aOrigLabel = "[a_edited]";
+        }
+
+        // 2. Lớp làm mờ xóa phụ đề gốc (áp trước khi scale để giữ chuẩn tọa độ pixel)
+        if (hasBlur)
+        {
+            int blurRadius = Math.Clamp(Math.Min(blurBox!.Width, blurBox.Height) / 5, 1, 10);
+            filters.Add(
+                $"{vCurrent}split=2[vbase][vblursrc];" +
+                $"[vblursrc]crop={blurBox.Width}:{blurBox.Height}:{blurBox.X}:{blurBox.Y},boxblur={blurRadius}:2[vblurred];" +
+                $"[vbase][vblurred]overlay={blurBox.X}:{blurBox.Y}[vblurdone]");
+            vCurrent = "[vblurdone]";
+        }
+
+        // 3. Đổi độ phân giải (tính theo cạnh ngắn để giữ đúng cả 16:9 ngang & 9:16 dọc)
+        if (hasResize)
+        {
+            int s = opts.TargetResolution;
+            filters.Add(
+                $"{vCurrent}scale='if(gt(ih,iw),{s},-2)':'if(gt(ih,iw),-2,{s})':flags=lanczos," +
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2[vscaled]");
+            vCurrent = "[vscaled]";
+        }
+
+        // 4. Đóng phụ đề cứng .ass (áp sau khi scale để chữ sắc nét nhất)
+        if (hasHardSub)
         {
             var assEscaped = AssSubtitleGenerator.EscapePathForFfmpegFilter(burnSubtitleAssPath!);
-            filters.Add(
-                $"[0:v]split=2[vbase][vblursrc];" +
-                $"[vblursrc]crop={blurBox!.Width}:{blurBox.Height}:{blurBox.X}:{blurBox.Y},boxblur=10:2[vblurred];" +
-                $"[vbase][vblurred]overlay={blurBox.X}:{blurBox.Y}[vblurdone];" +
-                $"[vblurdone]ass='{assEscaped}'[vout]");
-            videoMap = "[vout]";
-        }
-        else if (hasBlur)
-        {
-            filters.Add(
-                $"[0:v]split=2[vbase][vblursrc];" +
-                $"[vblursrc]crop={blurBox!.Width}:{blurBox.Height}:{blurBox.X}:{blurBox.Y},boxblur=10:2[vblurred];" +
-                $"[vbase][vblurred]overlay={blurBox.X}:{blurBox.Y}[vout]");
-            videoMap = "[vout]";
-        }
-        else if (hasHardSub)
-        {
-            var assEscaped = AssSubtitleGenerator.EscapePathForFfmpegFilter(burnSubtitleAssPath!);
-            filters.Add($"[0:v]ass='{assEscaped}'[vout]");
-            videoMap = "[vout]";
+            filters.Add($"{vCurrent}ass='{assEscaped}'[vsubdone]");
+            vCurrent = "[vsubdone]";
         }
 
-        if (!string.IsNullOrWhiteSpace(separatedBgmWav) && File.Exists(separatedBgmWav))
+        // 5. Ép tốc độ khung hình FPS nếu người dùng chọn
+        if (hasCustomFps)
         {
-            inputs.AddRange(new[] { "-i", separatedBgmWav, "-i", dubWav });
+            filters.Add($"{vCurrent}fps={opts.TargetFps}[vfpsdone]");
+            vCurrent = "[vfpsdone]";
+        }
+
+        string videoMap = vCurrent == "[0:v]" ? "0:v:0" : vCurrent;
+
+        // 6. Trộn luồng âm thanh
+        string? audioMap = null;
+        if (useSeparatedBgm && hasDub)
+        {
             filters.Add(
-                $"[1:a]volume={Inv(origVolume, "0.00")}[bgm];" +
-                $"[2:a]volume={Inv(dubVolume, "0.00")}[dub];" +
+                $"[{bgmInputIdx}:a]volume={Inv(origVolume, "0.00")}[bgm];" +
+                $"[{dubInputIdx}:a]volume={Inv(dubVolume, "0.00")}[dub];" +
                 "[bgm][dub]amix=inputs=2:duration=first:normalize=0[aout]");
+            audioMap = "[aout]";
+        }
+        else if (useSeparatedBgm)
+        {
+            filters.Add($"[{bgmInputIdx}:a]volume={Inv(origVolume, "0.00")}[aout]");
+            audioMap = "[aout]";
+        }
+        else if (hasOrigAudio && hasDub)
+        {
+            filters.Add(
+                $"[{dubInputIdx}:a]volume={Inv(dubVolume, "0.00")},asplit=2[dub_sc][dub_mix];" +
+                $"{aOrigLabel}volume={Inv(origVolume, "0.00")}[orig];" +
+                "[orig][dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=250[ducked];" +
+                "[ducked][dub_mix]amix=inputs=2:duration=first:normalize=0[aout]");
+            audioMap = "[aout]";
         }
         else if (hasOrigAudio)
         {
-            inputs.AddRange(new[] { "-i", dubWav });
-            filters.Add(
-                $"[1:a]volume={Inv(dubVolume, "0.00")},asplit=2[dub_sc][dub_mix];" +
-                $"[0:a]volume={Inv(origVolume, "0.00")}[orig];" +
-                "[orig][dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=250[ducked];" +
-                "[ducked][dub_mix]amix=inputs=2:duration=first:normalize=0[aout]");
+            filters.Add($"{aOrigLabel}volume={Inv(origVolume, "0.00")}[aout]");
+            audioMap = "[aout]";
         }
-        else
+        else if (hasDub)
         {
-            inputs.AddRange(new[] { "-i", dubWav });
-            filters.Add($"[1:a]volume={Inv(dubVolume, "0.00")}[aout]");
+            filters.Add($"[{dubInputIdx}:a]volume={Inv(dubVolume, "0.00")}[aout]");
+            audioMap = "[aout]";
         }
 
-        inputs.AddRange(new[]
+        // Ghi script bộ lọc dùng cú pháp -/filter_complex tương thích FFmpeg 9.1
+        if (filters.Count > 0)
         {
-            "-filter_complex", string.Join(";", filters),
-            "-map", videoMap,
-            "-map", "[aout]"
-        });
+            var scriptDir = Path.GetDirectoryName(outMp4) ?? Path.GetTempPath();
+            Directory.CreateDirectory(scriptDir);
+            var filterScriptPath = Path.Combine(scriptDir, "export_filter.txt");
+            await File.WriteAllTextAsync(filterScriptPath, string.Join(";\n", filters), new UTF8Encoding(false), ct);
+            inputs.AddRange(new[] { "-/filter_complex", filterScriptPath });
+        }
 
-        if (videoMap == "[vout]")
-            inputs.AddRange(new[] { "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p" });
+        inputs.AddRange(new[] { "-map", videoMap });
+        if (audioMap != null)
+            inputs.AddRange(new[] { "-map", audioMap });
+
+        // Chỉ stream copy khi không dùng bộ lọc nào và không truyền ExportOptions tùy chỉnh
+        bool needReencode = videoMap != "0:v:0" || exportOptions != null;
+        if (needReencode)
+            AppendVideoCodecArgs(inputs, opts);
         else
             inputs.AddRange(new[] { "-c:v", "copy" });
 
-        inputs.AddRange(new[] { "-c:a", "aac", "-b:a", "192k", outMp4 });
+        if (audioMap != null)
+        {
+            int bitrate = Math.Clamp(opts.AudioBitrateKbps, 96, 320);
+            int sampleRate = opts.AudioSampleRate is 48000 ? 48000 : 44100;
+            inputs.AddRange(new[] { "-c:a", "aac", "-b:a", $"{bitrate}k", "-ar", sampleRate.ToString(CultureInfo.InvariantCulture) });
+        }
+
+        var ext = Path.GetExtension(outMp4).ToLowerInvariant();
+        if (ext is ".mp4" or ".mov")
+            inputs.AddRange(new[] { "-movflags", "+faststart" });
+
+        inputs.Add(outMp4);
 
         await RunProcessAsync(_ffmpegPath, inputs.ToArray(), ct);
+    }
+
+    private static void AppendVideoCodecArgs(List<string> args, ExportOptions opts)
+    {
+        int crf = Math.Clamp(opts.CrfQuality, 14, 32);
+        string preset = string.IsNullOrWhiteSpace(opts.EncodePreset) ? "fast" : opts.EncodePreset;
+        string codec = string.IsNullOrWhiteSpace(opts.VideoCodec) ? "libx264" : opts.VideoCodec;
+
+        switch (codec)
+        {
+            case "libx265":
+                args.AddRange(new[] { "-c:v", "libx265", "-preset", preset, "-crf", (crf + 4).ToString(CultureInfo.InvariantCulture), "-tag:v", "hvc1", "-pix_fmt", "yuv420p" });
+                break;
+            case "h264_nvenc":
+                string nvPreset = preset switch { "ultrafast" => "p1", "slow" => "p6", "medium" => "p5", _ => "p4" };
+                args.AddRange(new[] { "-c:v", "h264_nvenc", "-preset", nvPreset, "-rc", "vbr", "-cq", crf.ToString(CultureInfo.InvariantCulture), "-b:v", "0", "-pix_fmt", "yuv420p" });
+                break;
+            case "h264_qsv":
+                args.AddRange(new[] { "-c:v", "h264_qsv", "-preset", preset == "ultrafast" ? "veryfast" : preset, "-global_quality", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                break;
+            case "h264_amf":
+                string amfQuality = preset switch { "ultrafast" => "speed", "slow" => "quality", _ => "balanced" };
+                args.AddRange(new[] { "-c:v", "h264_amf", "-quality", amfQuality, "-rc", "cqp", "-qp_i", crf.ToString(CultureInfo.InvariantCulture), "-qp_p", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                break;
+            default:
+                args.AddRange(new[] { "-c:v", "libx264", "-preset", preset, "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                break;
+        }
+    }
+    private static void AppendVideoClipsFilters(
+        List<string> filters,
+        List<VideoClipItem> clips,
+        bool hasOrigAudio)
+    {
+        int n = clips.Count;
+        if (n > 1)
+        {
+            filters.Add($"[0:v]split={n}{string.Concat(Enumerable.Range(0, n).Select(i => $"[vsrc{i}]"))}");
+            if (hasOrigAudio)
+                filters.Add($"[0:a]asplit={n}{string.Concat(Enumerable.Range(0, n).Select(i => $"[asrc{i}]"))}");
+        }
+
+        var concatInputs = new StringBuilder();
+
+        for (int i = 0; i < n; i++)
+        {
+            var clip = clips[i];
+            string vIn = n > 1 ? $"[vsrc{i}]" : "[0:v]";
+            string aIn = n > 1 ? $"[asrc{i}]" : "[0:a]";
+
+            double srcStart = Math.Max(0, clip.SourceStart);
+            double srcEnd = Math.Max(srcStart + 0.05, clip.SourceEnd);
+            double speed = Math.Clamp(clip.Speed, 0.25, 4.0);
+
+            string sStart = Inv(srcStart);
+            string sEnd = Inv(srcEnd);
+
+            var vf = new StringBuilder($"{vIn}trim=start={sStart}:end={sEnd},setpts=PTS-STARTPTS");
+            if (Math.Abs(speed - 1.0) > 0.001)
+                vf.Append($",setpts={Inv(1.0 / speed, "0.#####")}*PTS");
+            if (clip.IsFlippedH)
+                vf.Append(",hflip");
+            vf.Append($",setsar=1[vc{i}]");
+            filters.Add(vf.ToString());
+
+            concatInputs.Append($"[vc{i}]");
+
+            if (hasOrigAudio)
+            {
+                var af = new StringBuilder($"{aIn}atrim=start={sStart}:end={sEnd},asetpts=PTS-STARTPTS");
+                if (Math.Abs(speed - 1.0) > 0.001)
+                    AppendAtempoChain(af, speed);
+                if (clip.IsMuted)
+                    af.Append(",volume=0");
+                af.Append($",aformat=sample_rates=44100:channel_layouts=stereo[ac{i}]");
+                filters.Add(af.ToString());
+
+                concatInputs.Append($"[ac{i}]");
+            }
+        }
+
+        if (hasOrigAudio)
+            filters.Add($"{concatInputs}concat=n={n}:v=1:a=1[v_edited][a_edited]");
+        else
+            filters.Add($"{concatInputs}concat=n={n}:v=1:a=0[v_edited]");
+    }
+    private static void AppendAtempoChain(StringBuilder sb, double speed)
+    {
+        double remaining = speed;
+        while (remaining > 2.0)
+        {
+            sb.Append(",atempo=2.0");
+            remaining /= 2.0;
+        }
+        while (remaining < 0.5)
+        {
+            sb.Append(",atempo=0.5");
+            remaining /= 0.5;
+        }
+        if (Math.Abs(remaining - 1.0) > 0.001)
+            sb.Append($",atempo={Inv(remaining, "0.####")}");
     }
 
     public static async Task ExportSrtAsync(

@@ -47,6 +47,13 @@ public class AppConfig
 
     /// <summary>Nội dung lời thoại của file âm thanh mẫu (bắt buộc với F5-TTS, khuyên dùng với Fish Speech).</summary>
     public string LocalTtsRefText { get; set; } = string.Empty;
+    /// <summary>
+    /// Cấu hình VieNeu Sidecar: "v3turbo-fp32" (mặc định, an toàn mọi CPU),
+    /// "v3turbo-int8" (nhanh hơn, cần CPU có VNNI), hoặc "v3nano" (24 kHz cho máy yếu).
+    /// </summary>
+    public string VieNeuProfile { get; set; } = "v3turbo-fp32";
+
+    public int VieNeuSidecarPort { get; set; } = 18765;
 
     // --- Công cụ Media ---
     public string FfmpegPath { get; set; } = "ffmpeg";

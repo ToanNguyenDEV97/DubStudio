@@ -1,5 +1,4 @@
 ﻿using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -87,7 +86,20 @@ public partial class SettingsWindow : Window
         ChkSendKeyframes.IsChecked = Config.SendKeyframesForContext;
         ChkAutoShortenOverflow.IsChecked = Config.AutoShortenOverflowAfterTts;
 
-        CmbTtsProvider.SelectedIndex = Config.TtsProviderType == "LocalHttp" ? 1 : 0;
+        CmbTtsProvider.SelectedIndex = Config.TtsProviderType switch
+        {
+            "LocalHttp" => 1,
+            "VieNeuSidecar" => 2,
+            _ => 0
+        };
+
+        CmbVieNeuProfile.SelectedIndex = (Config.VieNeuProfile ?? "v3turbo-fp32").ToLowerInvariant() switch
+        {
+            "v3turbo-int8" => 1,
+            "v3nano" => 2,
+            _ => 0
+        };
+
         TxtLocalTtsUrl.Text = Config.LocalTtsEndpoint;
         TxtLocalTtsKey.Text = Config.LocalTtsApiKey;
         SelectLocalTtsProtocol(Config.LocalTtsProtocol);
@@ -95,8 +107,11 @@ public partial class SettingsWindow : Window
         TxtLocalTtsVoice.Text = string.IsNullOrWhiteSpace(Config.LocalTtsVoice) ? "alloy" : Config.LocalTtsVoice;
         TxtLocalTtsRefAudio.Text = Config.LocalTtsRefAudioPath;
         TxtLocalTtsRefText.Text = Config.LocalTtsRefText;
-        UpdateTtsPanels();
 
+        TxtVieNeuRefAudio.Text = Config.LocalTtsRefAudioPath;
+        TxtVieNeuRefText.Text = Config.LocalTtsRefText;
+
+        UpdateTtsPanels();
         TxtFfmpegStatus.Text = DetectFfmpegSummary();
     }
 
@@ -120,10 +135,29 @@ public partial class SettingsWindow : Window
 
     private void UpdateTtsPanels()
     {
-        if (PanelLocalTts == null) return;
+        if (PanelLocalTts == null || PanelVieNeuSidecar == null) return;
         var tag = (CmbTtsProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "EdgeCli";
         PanelLocalTts.Visibility = tag == "LocalHttp" ? Visibility.Visible : Visibility.Collapsed;
+        PanelVieNeuSidecar.Visibility = tag == "VieNeuSidecar" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tag == "VieNeuSidecar")
+            RefreshVieNeuQuickStatus();
     }
+
+    private void RefreshVieNeuQuickStatus()
+    {
+        if (TxtVieNeuQuickStatus == null) return;
+        var st = VieNeuSidecarManager.GetStatus(_workspaceService.AppDataRoot);
+        TxtVieNeuQuickStatus.Text = st.IsInstalled
+            ? $"✓ Đã cài đặt ({WorkspaceStorageService.FormatBytes(st.TotalBytes)}) — sẵn sàng nghe thử!"
+            : "• Chưa cài đặt — bấm 'Mở tab Mô hình AI' ở trên để cài 1 chạm.";
+    }
+
+    private void BtnGoToModelsTab_Click(object sender, RoutedEventArgs e)
+    {
+        TabModels.IsChecked = true;
+    }
+
     private void SelectLocalTtsProtocol(string? protocolTag)
     {
         var target = (protocolTag ?? "OpenAiCompatible").Trim();
@@ -159,11 +193,12 @@ public partial class SettingsWindow : Window
 
     private void BtnPresetVieNeu_Click(object sender, RoutedEventArgs e)
     {
-        SelectLocalTtsProtocol("VieNeuGradio");
-        TxtLocalTtsUrl.Text = "http://127.0.0.1:7860";
-        TxtLocalTtsModel.Text = "synthesize";
-        TxtLocalTtsVoice.Text = "default";
-        TxtLocalTtsTestStatus.Text = "Đã áp cấu hình mẫu VieNeu-TTS / Gradio (cổng mặc định 7860).";
+        SelectLocalTtsProtocol("OpenAiCompatible");
+        TxtLocalTtsUrl.Text = "http://127.0.0.1:8000/v1/audio/speech";
+        TxtLocalTtsModel.Text = "vieneu-v3-turbo";
+        TxtLocalTtsVoice.Text = "Phạm Tuyên";
+        TxtLocalTtsTestStatus.Text =
+            "Đã áp cấu hình VieNeu v3 chuẩn OpenAI (hoặc đổi URL thành https://api.vieneu.io/api/v1/audio/speech cho Cloud v4).";
     }
 
     private void BtnPresetF5Tts_Click(object sender, RoutedEventArgs e)
@@ -192,6 +227,23 @@ public partial class SettingsWindow : Window
         TxtLocalTtsRefText.Text = string.Empty;
     }
 
+    private void BtnBrowseVieNeuRefAudio_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Chọn file giọng mẫu nhân bản cho VieNeu v3 (3–8 giây, rõ tiếng)",
+            Filter = "Audio Files|*.wav;*.mp3;*.flac;*.m4a|All Files|*.*"
+        };
+        if (dlg.ShowDialog(this) == true)
+            TxtVieNeuRefAudio.Text = dlg.FileName;
+    }
+
+    private void BtnClearVieNeuRefAudio_Click(object sender, RoutedEventArgs e)
+    {
+        TxtVieNeuRefAudio.Text = string.Empty;
+        TxtVieNeuRefText.Text = string.Empty;
+    }
+
     private void StopTtsPreview()
     {
         try
@@ -205,7 +257,8 @@ public partial class SettingsWindow : Window
     private void BtnStopTestTts_Click(object sender, RoutedEventArgs e)
     {
         StopTtsPreview();
-        TxtLocalTtsTestStatus.Text = "Đã dừng phát thử.";
+        if (TxtLocalTtsTestStatus != null) TxtLocalTtsTestStatus.Text = "Đã dừng phát thử.";
+        if (TxtVieNeuQuickStatus != null) TxtVieNeuQuickStatus.Text = "Đã dừng phát thử.";
     }
 
     private async void BtnTestLocalTts_Click(object sender, RoutedEventArgs e)
@@ -252,12 +305,60 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private async void BtnTestVieNeuSidecar_Click(object sender, RoutedEventArgs e)
+    {
+        StopTtsPreview();
+        BtnTestVieNeuSidecar.IsEnabled = false;
+        TxtVieNeuQuickStatus.Text = "Đang nạp mô hình VieNeu v3 và đọc thử (lần đầu mất vài giây)...";
+
+        try
+        {
+            var profile = (CmbVieNeuProfile.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "v3turbo-fp32";
+            var provider = new VieNeuSidecarTtsProvider(
+                _workspaceService.AppDataRoot,
+                profile,
+                Config.VieNeuSidecarPort,
+                TxtVieNeuRefAudio.Text.Trim(),
+                TxtVieNeuRefText.Text.Trim());
+
+            var tempWav = Path.Combine(
+                Path.GetTempPath(),
+                $"dubstudio_vieneu_test_{DateTime.Now:HHmmssfff}.wav");
+
+            await provider.SynthesizeToFileAsync(
+                "Xin chào! Đây là giọng đọc thử nghiệm từ VieNeu v3 chạy hoàn toàn trên máy tính của bạn.",
+                "Phạm Tuyên",
+                tempWav);
+
+            _ttsPreviewPlayer.Open(new Uri(tempWav));
+            _ttsPreviewPlayer.Play();
+
+            var kb = Math.Round(new FileInfo(tempWav).Length / 1024.0, 1);
+            TxtVieNeuQuickStatus.Text = $"✓ Thành công ({kb} KB) — đang phát thử!";
+            TxtStatusFooter.Text = "VieNeu-TTS v3 Offline hoạt động tốt.";
+        }
+        catch (Exception ex)
+        {
+            TxtVieNeuQuickStatus.Text = "✗ Chưa chạy được VieNeu v3.";
+            MessageBox.Show(ex.Message, "Lỗi chạy thử VieNeu-TTS v3", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            BtnTestVieNeuSidecar.IsEnabled = true;
+        }
+    }
+
     // =========================================================================
     // TAB 2: KHÓA API (TÁCH TỪNG HÃNG + ẨN/HIỆN KEY)
     // =========================================================================
     private void LoadApiKeysTab()
     {
-        CmbTranslatorProvider.SelectedIndex = Config.TranslatorProviderType == "OpenAiCompatible" ? 1 : 0;
+        CmbTranslatorProvider.SelectedIndex = Config.TranslatorProviderType switch
+        {
+            "OpenAiCompatible" => 1,
+            "FreeWeb" => 2,
+            _ => 0
+        };
 
         TxtGeminiKey.Text = Config.GeminiApiKey;
         TxtGeminiModel.Text = string.IsNullOrWhiteSpace(Config.GeminiModel) ? "gemini-3.5-flash-lite" : Config.GeminiModel;
@@ -280,11 +381,12 @@ public partial class SettingsWindow : Window
         if (PanelGemini == null || PanelOpenAi == null) return;
         var tag = (CmbTranslatorProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
         bool isGemini = tag == "Gemini";
+        bool isOpenAi = tag == "OpenAiCompatible";
 
         PanelGemini.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isGemini ? "#7A5E22" : "#282832"));
-        PanelOpenAi.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(!isGemini ? "#7A5E22" : "#282832"));
-        PanelGemini.Opacity = isGemini ? 1.0 : 0.78;
-        PanelOpenAi.Opacity = !isGemini ? 1.0 : 0.78;
+        PanelOpenAi.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isOpenAi ? "#7A5E22" : "#282832"));
+        PanelGemini.Opacity = isGemini ? 1.0 : 0.72;
+        PanelOpenAi.Opacity = isOpenAi ? 1.0 : 0.72;
     }
 
     private void ToggleKeyMask_Click(object sender, RoutedEventArgs e) => UpdateApiMaskVisuals();
@@ -540,7 +642,7 @@ public partial class SettingsWindow : Window
     }
 
     // =========================================================================
-    // TAB 4: QUẢN LÝ & TẢI MÔ HÌNH WHISPER
+    // TAB 4: QUẢN LÝ & TẢI MÔ HÌNH AI (VIENEU-TTS V3 + WHISPER)
     // =========================================================================
     private void LoadModelsTab()
     {
@@ -564,6 +666,91 @@ public partial class SettingsWindow : Window
             long sizeBytes = WhisperModelManager.GetInstalledSizeBytes(info, _workspaceService.ModelsDir);
             _modelRows.Add(new WhisperModelRow(info, installed, sizeBytes));
         }
+
+        RefreshVieNeuInstallStatus();
+    }
+
+    private void RefreshVieNeuInstallStatus()
+    {
+        if (TxtVieNeuInstallStatus == null) return;
+        var st = VieNeuSidecarManager.GetStatus(_workspaceService.AppDataRoot);
+
+        TxtVieNeuInstallStatus.Text = st.IsInstalled
+            ? $"✓ Đã cài trên máy ({WorkspaceStorageService.FormatBytes(st.TotalBytes)})" +
+              (st.IsRunning ? $" · Đang chạy ({st.ActiveProfile})" : " · Sẵn sàng chạy offline")
+            : "• Chưa cài đặt — bấm 'Cài đặt 1 chạm' để tự thiết lập môi trường + model";
+
+        TxtVieNeuInstallStatus.Foreground = new SolidColorBrush(
+            (Color)ColorConverter.ConvertFromString(st.IsInstalled ? "#4ADE80" : "#8E8E9B"));
+
+        BtnInstallVieNeu.Visibility = st.IsInstalled ? Visibility.Collapsed : Visibility.Visible;
+        BtnUninstallVieNeu.Visibility = st.IsInstalled ? Visibility.Visible : Visibility.Collapsed;
+        RefreshVieNeuQuickStatus();
+    }
+
+    private async void BtnInstallVieNeu_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadCts != null)
+        {
+            MessageBox.Show("Đang có một tiến trình tải/cài đặt khác, hãy chờ hoàn tất hoặc bấm Hủy tải.", "Đang xử lý");
+            return;
+        }
+
+        var selectedProfile = (CmbVieNeuProfile.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "v3turbo-fp32";
+        _downloadCts = new CancellationTokenSource();
+        PanelDownloadProgress.Visibility = Visibility.Visible;
+        PbModelDownload.Value = 0;
+        TxtDownloadStatus.Text = "Đang khởi động cài đặt VieNeu-TTS v3...";
+
+        try
+        {
+            var progress = new Progress<(double Percent, string Message)>(p =>
+            {
+                PbModelDownload.Value = p.Percent;
+                TxtDownloadStatus.Text = p.Message;
+            });
+
+            await VieNeuSidecarManager.InstallAsync(
+                _workspaceService.AppDataRoot,
+                selectedProfile,
+                progress,
+                _downloadCts.Token);
+
+            RefreshVieNeuInstallStatus();
+            RefreshStorageStats();
+            TxtStatusFooter.Text = "Đã cài xong VieNeu-TTS v3 Offline. Hãy chọn VieNeu ở Tab 1 rồi bấm Lưu.";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatusFooter.Text = "Đã hủy cài đặt VieNeu-TTS v3.";
+        }
+        catch (Exception ex)
+        {
+            TxtStatusFooter.Text = "Lỗi cài đặt VieNeu-TTS v3.";
+            MessageBox.Show(ex.Message, "Lỗi cài đặt VieNeu-TTS", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            PanelDownloadProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void BtnUninstallVieNeu_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = MessageBox.Show(
+            "Gỡ bỏ toàn bộ môi trường và mô hình VieNeu-TTS v3 khỏi ổ cứng?",
+            "Gỡ cài đặt VieNeu-TTS",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        VieNeuSidecarManager.Uninstall(_workspaceService.AppDataRoot);
+        RefreshVieNeuInstallStatus();
+        RefreshStorageStats();
+        TxtStatusFooter.Text = "Đã gỡ cài đặt VieNeu-TTS v3.";
     }
 
     private async void BtnDownloadModel_Click(object sender, RoutedEventArgs e)
@@ -660,15 +847,26 @@ public partial class SettingsWindow : Window
 
         Config.WhisperModel = (CmbWhisperModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Small";
         Config.TtsProviderType = (CmbTtsProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "EdgeCli";
+        Config.VieNeuProfile = (CmbVieNeuProfile.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "v3turbo-fp32";
+
         Config.LocalTtsEndpoint = TxtLocalTtsUrl.Text.Trim();
         Config.LocalTtsApiKey = TxtLocalTtsKey.Text.Trim();
         Config.LocalTtsProtocol = (CmbLocalTtsProtocol.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "OpenAiCompatible";
         Config.LocalTtsModel = TxtLocalTtsModel.Text.Trim();
         Config.LocalTtsVoice = TxtLocalTtsVoice.Text.Trim();
-        Config.LocalTtsRefAudioPath = TxtLocalTtsRefAudio.Text.Trim();
-        Config.LocalTtsRefText = TxtLocalTtsRefText.Text.Trim();
-        StopTtsPreview();
 
+        if (Config.TtsProviderType == "VieNeuSidecar")
+        {
+            Config.LocalTtsRefAudioPath = TxtVieNeuRefAudio.Text.Trim();
+            Config.LocalTtsRefText = TxtVieNeuRefText.Text.Trim();
+        }
+        else
+        {
+            Config.LocalTtsRefAudioPath = TxtLocalTtsRefAudio.Text.Trim();
+            Config.LocalTtsRefText = TxtLocalTtsRefText.Text.Trim();
+        }
+
+        StopTtsPreview();
         DialogResult = true;
         Close();
     }
