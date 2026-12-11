@@ -62,7 +62,10 @@ public static class AiProviderFactory
         var transcriber = new WhisperNetTranscriber(workspaceService, config.WhisperModel);
         var translator = CreateTranslator(config);
         var tts = CreateTtsProvider(config, workspaceService.AppDataRoot);
-        var separator = new PassthroughAudioSeparator();
+        IAudioSeparator separator =
+            config.EnableVocalSeparation && VocalSeparatorModelManager.IsInstalled(workspaceService.ModelsDir)
+                ? new OnnxVocalSeparator(workspaceService.ModelsDir, config.FfmpegPath)
+                : new PassthroughAudioSeparator();
 
         int effectiveConcurrency = config.TtsProviderType == "VieNeuSidecar" ? 1 : config.TtsConcurrency;
         return new DubbingPipeline(workspaceService, ffmpeg, transcriber, translator, tts, separator, effectiveConcurrency);

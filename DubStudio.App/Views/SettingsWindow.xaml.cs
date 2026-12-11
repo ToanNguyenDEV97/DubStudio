@@ -113,6 +113,7 @@ public partial class SettingsWindow : Window
 
         UpdateTtsPanels();
         TxtFfmpegStatus.Text = DetectFfmpegSummary();
+        ChkEnableVocalSep.IsChecked = Config.EnableVocalSeparation;
     }
 
     private string DetectFfmpegSummary()
@@ -650,6 +651,7 @@ public partial class SettingsWindow : Window
         {
             "base" => 0,
             "medium" => 2,
+            "largev3turbo" => 3,
             _ => 1
         };
 
@@ -668,6 +670,9 @@ public partial class SettingsWindow : Window
         }
 
         RefreshVieNeuInstallStatus();
+        RefreshVocalSepStatus();
+        RefreshDiarizationStatus();
+        RefreshOcrModelStatus();
     }
 
     private void RefreshVieNeuInstallStatus()
@@ -752,6 +757,201 @@ public partial class SettingsWindow : Window
         RefreshStorageStats();
         TxtStatusFooter.Text = "Đã gỡ cài đặt VieNeu-TTS v3.";
     }
+    private void RefreshVocalSepStatus()
+    {
+        if (TxtVocalSepStatus == null) return;
+        bool installed = VocalSeparatorModelManager.IsInstalled(_workspaceService.ModelsDir);
+        long bytes = VocalSeparatorModelManager.GetInstalledSizeBytes(_workspaceService.ModelsDir);
+
+        TxtVocalSepStatus.Text = installed
+            ? $"✓ Đã cài trên máy ({WorkspaceStorageService.FormatBytes(bytes)})"
+            : "• Chưa tải — bấm Tải về để bật tách nhạc nền khi xuất video";
+        TxtVocalSepStatus.Foreground = new SolidColorBrush(
+            (Color)ColorConverter.ConvertFromString(installed ? "#4ADE80" : "#8E8E9B"));
+
+        BtnDownloadVocalSep.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+        BtnDeleteVocalSep.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void BtnDownloadVocalSep_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadCts != null)
+        {
+            MessageBox.Show("Đang có một tiến trình tải khác, hãy chờ xong hoặc bấm Hủy tải.", "Đang tải");
+            return;
+        }
+
+        _downloadCts = new CancellationTokenSource();
+        PanelDownloadProgress.Visibility = Visibility.Visible;
+        PbModelDownload.Value = 0;
+        try
+        {
+            var progress = new Progress<(double Percent, string Message)>(p =>
+            {
+                PbModelDownload.Value = p.Percent;
+                TxtDownloadStatus.Text = p.Message;
+            });
+            await VocalSeparatorModelManager.DownloadAsync(_workspaceService.ModelsDir, progress, _downloadCts.Token);
+            RefreshVocalSepStatus();
+            RefreshStorageStats();
+            TxtStatusFooter.Text = "Đã tải xong Kim_Vocal_2.onnx. Hãy bật tích tách nhạc nền ở Tab 1 để dùng.";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatusFooter.Text = "Đã hủy tải Kim_Vocal_2.onnx.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi tải mô hình tách nhạc nền", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            PanelDownloadProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void BtnDeleteVocalSep_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("Xóa mô hình Kim_Vocal_2.onnx khỏi ổ cứng?", "Xóa mô hình",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        VocalSeparatorModelManager.DeleteModel(_workspaceService.ModelsDir);
+        RefreshVocalSepStatus();
+        RefreshStorageStats();
+        TxtStatusFooter.Text = "Đã xóa mô hình Kim_Vocal_2.onnx.";
+    }
+    private void RefreshDiarizationStatus()
+    {
+        if (TxtDiarizationStatus == null) return;
+        bool installed = SpeakerDiarizationModelManager.IsInstalled(_workspaceService.ModelsDir);
+        long bytes = SpeakerDiarizationModelManager.GetInstalledSizeBytes(_workspaceService.ModelsDir);
+
+        TxtDiarizationStatus.Text = installed
+            ? $"✓ Đã cài trên máy ({WorkspaceStorageService.FormatBytes(bytes)})"
+            : "• Chưa tải — bấm Tải về để bật phân vai theo nhân vật";
+        TxtDiarizationStatus.Foreground = new SolidColorBrush(
+            (Color)ColorConverter.ConvertFromString(installed ? "#4ADE80" : "#8E8E9B"));
+
+        BtnDownloadDiarization.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+        BtnDeleteDiarization.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void BtnDownloadDiarization_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadCts != null)
+        {
+            MessageBox.Show("Đang có một tiến trình tải khác, hãy chờ xong hoặc bấm Hủy tải.", "Đang tải");
+            return;
+        }
+
+        _downloadCts = new CancellationTokenSource();
+        PanelDownloadProgress.Visibility = Visibility.Visible;
+        PbModelDownload.Value = 0;
+        try
+        {
+            var progress = new Progress<(double Percent, string Message)>(p =>
+            {
+                PbModelDownload.Value = p.Percent;
+                TxtDownloadStatus.Text = p.Message;
+            });
+            await SpeakerDiarizationModelManager.DownloadAsync(_workspaceService.ModelsDir, progress, _downloadCts.Token);
+            RefreshDiarizationStatus();
+            RefreshStorageStats();
+            TxtStatusFooter.Text = "Đã tải xong mô hình Phân biệt người nói (Sherpa-ONNX).";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatusFooter.Text = "Đã hủy tải mô hình Phân biệt người nói.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi tải mô hình Phân biệt người nói", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            PanelDownloadProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void BtnDeleteDiarization_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("Xóa bộ mô hình Phân biệt người nói khỏi ổ cứng?", "Xóa mô hình",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        SpeakerDiarizationModelManager.DeleteModels(_workspaceService.ModelsDir);
+        RefreshDiarizationStatus();
+        RefreshStorageStats();
+        TxtStatusFooter.Text = "Đã xóa mô hình Phân biệt người nói.";
+    }
+
+    private void RefreshOcrModelStatus()
+    {
+        if (TxtOcrModelStatus == null) return;
+        bool installed = PaddleOcrSubtitleExtractor.IsModelInstalled(_workspaceService.ModelsDir);
+        long bytes = PaddleOcrSubtitleExtractor.GetInstalledSizeBytes(_workspaceService.ModelsDir);
+
+        TxtOcrModelStatus.Text = installed
+            ? $"✓ Đã cài trên máy ({WorkspaceStorageService.FormatBytes(bytes)})"
+            : "• Chưa tải — bấm Tải về để quét phụ đề cứng trực tiếp trên video";
+        TxtOcrModelStatus.Foreground = new SolidColorBrush(
+            (Color)ColorConverter.ConvertFromString(installed ? "#4ADE80" : "#8E8E9B"));
+
+        BtnDownloadOcr.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+        BtnDeleteOcr.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void BtnDownloadOcr_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadCts != null)
+        {
+            MessageBox.Show("Đang có một tiến trình tải khác, hãy chờ xong hoặc bấm Hủy tải.", "Đang tải");
+            return;
+        }
+
+        _downloadCts = new CancellationTokenSource();
+        PanelDownloadProgress.Visibility = Visibility.Visible;
+        PbModelDownload.Value = 35;
+        TxtDownloadStatus.Text = "Đang tải bộ mô hình PaddleOCR v4 (~18 MB)...";
+        try
+        {
+            var progress = new Progress<string>(msg => TxtDownloadStatus.Text = msg);
+            await PaddleOcrSubtitleExtractor.EnsureModelDownloadedAsync(
+                _workspaceService.ModelsDir, "ChineseV4", progress, _downloadCts.Token);
+            PbModelDownload.Value = 100;
+            RefreshOcrModelStatus();
+            RefreshStorageStats();
+            TxtStatusFooter.Text = "Đã tải xong PaddleOCR v4.";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatusFooter.Text = "Đã hủy tải PaddleOCR v4.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi tải PaddleOCR v4", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            PanelDownloadProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void BtnDeleteOcr_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("Xóa bộ mô hình PaddleOCR v4 khỏi ổ cứng?", "Xóa mô hình",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        PaddleOcrSubtitleExtractor.DeleteModels(_workspaceService.ModelsDir);
+        RefreshOcrModelStatus();
+        RefreshStorageStats();
+        TxtStatusFooter.Text = "Đã xóa mô hình PaddleOCR v4.";
+    }
 
     private async void BtnDownloadModel_Click(object sender, RoutedEventArgs e)
     {
@@ -826,6 +1026,7 @@ public partial class SettingsWindow : Window
     // =========================================================================
     private void BtnSave_Click(object sender, RoutedEventArgs e)
     {
+        Config.EnableVocalSeparation = ChkEnableVocalSep.IsChecked == true;
         Config.TranslatorProviderType = (CmbTranslatorProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
         Config.GeminiApiKey = TxtGeminiKey.Text.Trim();
         Config.GeminiModel = string.IsNullOrWhiteSpace(TxtGeminiModel.Text) ? "gemini-3.5-flash-lite" : TxtGeminiModel.Text.Trim();

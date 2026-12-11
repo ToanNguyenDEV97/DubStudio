@@ -3,6 +3,7 @@ using DubStudio.Core.Interfaces;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
 using DubStudio.Engines.Media;
+using DubStudio.Engines.Providers;
 
 namespace DubStudio.Engines.Pipelines;
 
@@ -85,18 +86,31 @@ public class DubbingPipeline
     }
 
     public async Task TranscribeAsync(
-        ProjectData project,
-        IProgress<string>? progress = null,
-        CancellationToken ct = default,
-        bool mergeShortSentences = true)
+    ProjectData project,
+    IProgress<string>? progress = null,
+    CancellationToken ct = default,
+    bool mergeShortSentences = true,
+    bool enableDiarization = false)
     {
         var wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
         var result = await _transcriber.TranscribeAsync(wav16k, project.SourceLang, progress, ct);
 
-        int rawCount = result.Segments.Count;
+        var workingSegments = result.Segments;
+
+        if (enableDiarization && SpeakerDiarizationModelManager.IsInstalled(_workspaceService.ModelsDir))
+        {
+            await SherpaSpeakerDiarizer.AssignSpeakersAsync(
+                wav16k,
+                workingSegments,
+                _workspaceService.ModelsDir,
+                progress: progress,
+                ct: ct);
+        }
+
+        int rawCount = workingSegments.Count;
         var finalSegments = mergeShortSentences
-            ? SubtitleMerger.MergeShortSegments(result.Segments)
-            : result.Segments;
+            ? SubtitleMerger.MergeShortSegments(workingSegments)
+            : workingSegments;
 
         project.SourceLang = result.DetectedLanguage;
         project.Segments = new ObservableCollection<SegmentItem>(finalSegments);
@@ -109,6 +123,43 @@ public class DubbingPipeline
             ? $" (gộp từ {rawCount} mảnh thô)"
             : string.Empty;
         progress?.Report($"Hoàn tất tách {project.Segments.Count} đoạn thoại{mergeNote} · ngôn ngữ: {project.SourceLang}.");
+    }
+    public async Task ExtractSubtitlesByOcrAsync(
+    ProjectData project,
+    string? ffmpegPath = null,
+    OcrRegionConfig? region = null,
+    IProgress<string>? progress = null,
+    CancellationToken ct = default,
+    bool enableDiarization = false)
+    {
+        var rawSegments = await PaddleOcrSubtitleExtractor.ExtractFromVideoAsync(
+            project.SourceVideo,
+            project.WorkspaceDir,
+            _workspaceService.ModelsDir,
+            ffmpegPath,
+            region,
+            progress,
+            ct);
+
+        var wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
+        if (enableDiarization &&
+            File.Exists(wav16k) &&
+            SpeakerDiarizationModelManager.IsInstalled(_workspaceService.ModelsDir))
+        {
+            await SherpaSpeakerDiarizer.AssignSpeakersAsync(
+                wav16k,
+                rawSegments,
+                _workspaceService.ModelsDir,
+                progress: progress,
+                ct: ct);
+        }
+
+        project.Segments = new ObservableCollection<SegmentItem>(rawSegments);
+        foreach (var seg in project.Segments)
+            seg.VoiceId = project.DefaultVoice;
+
+        _workspaceService.SaveProject(project);
+        progress?.Report($"OCR hoàn tất: trích xuất được {project.Segments.Count} dòng phụ đề cứng.");
     }
 
     private static string BuildCombinedContext(ProjectData project)

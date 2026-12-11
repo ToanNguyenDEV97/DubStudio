@@ -34,19 +34,34 @@ public static class WhisperModelManager
             DownloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"),
         new(
             Key: "Small",
-            DisplayName: "Whisper Small (Khuyên dùng · Cân bằng)",
+            DisplayName: "Whisper Small (Cân bằng)",
             FileName: "ggml-small.bin",
             Description: "Độ chính xác tốt cho phim, review đa ngôn ngữ (Trung, Anh, Nhật, Hàn, Việt).",
             EstimatedSize: "~488 MB",
             DownloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"),
         new(
+            Key: "LargeV3Turbo",
+            DisplayName: "Whisper Large-v3-Turbo Q5 (Khuyên dùng · Nhanh & Rất chuẩn)",
+            FileName: "ggml-large-v3-turbo-q5_0.bin",
+            Description: "Tốc độ tiệm cận bản Small nhưng nhận dạng tiếng Trung, Anh, Nhật và tên riêng vượt trội hơn cả bản Medium.",
+            EstimatedSize: "~574 MB",
+            DownloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin"),
+        new(
             Key: "Medium",
-            DisplayName: "Whisper Medium (Chính xác cao)",
+            DisplayName: "Whisper Medium (Chính xác cao · Nặng)",
             FileName: "ggml-medium.bin",
             Description: "Dành cho máy có GPU NVIDIA hoặc CPU mạnh, giảm sai sót tên riêng và tạp âm.",
             EstimatedSize: "~1.53 GB",
             DownloadUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin")
     };
+
+    public static WhisperModelInfo GetByKey(string? key)
+    {
+        var normalized = (key ?? "Small").Trim();
+        return Catalog.FirstOrDefault(m =>
+                   string.Equals(m.Key, normalized, StringComparison.OrdinalIgnoreCase))
+               ?? Catalog[1]; // mặc định Small
+    }
 
     public static string GetDefaultModelsDirectory()
     {

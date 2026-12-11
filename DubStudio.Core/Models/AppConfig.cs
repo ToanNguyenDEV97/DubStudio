@@ -2,6 +2,9 @@ namespace DubStudio.Core.Models;
 
 public class AppConfig
 {
+    public bool EnableSpeakerDiarization { get; set; } = false;
+    public double OcrFrameRate { get; set; } = 2.5;
+    public bool EnableVocalSeparation { get; set; } = false;
     // --- Cấu hình Dịch thuật (LLM) ---
     /// <summary>Gemini | OpenAiCompatible</summary>
     public string TranslatorProviderType { get; set; } = "Gemini";

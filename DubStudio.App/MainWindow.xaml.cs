@@ -134,6 +134,8 @@ public partial class MainWindow : Window
         ApplySubtitleStyleToOverlay();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
         Closed += (_, _) => DisposeFlyleaf();
+        SyncRecModelComboFromConfig();
+        RefreshStep1ModelStates();
         RefreshAllCounters();
     }
 
@@ -570,27 +572,73 @@ public partial class MainWindow : Window
     // =========================================================================
     // CÁC BƯỚC AI (NHẬN DẠNG -> DỊCH -> THUYẾT MINH -> XUẤT)
     // =========================================================================
+    private async Task RunStep1RecognitionAsync(IProgress<string> progress)
+    {
+        if (_currentProject == null) return;
+
+        var recTag = (CmbRecModel.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "WhisperSmall";
+        bool useOcr = recTag == "OcrLite";
+        bool useDiarization = ChkDiarization.IsEnabled && ChkDiarization.IsChecked == true;
+        bool mergeShort = ChkMergeSentences.IsEnabled && ChkMergeSentences.IsChecked == true;
+
+        if (useOcr)
+        {
+            var srcLang = GetSelectedSourceLang();
+            string ocrModelLang = string.Equals(srcLang, "en", StringComparison.OrdinalIgnoreCase)
+                ? "EnglishV4"
+                : "ChineseV4";
+
+            double fps = ChkOcrEveryFrame.IsChecked == true
+                ? 8.0
+                : Math.Clamp(_config.OcrFrameRate > 0 ? _config.OcrFrameRate : 2.5, 1.0, 10.0);
+
+            OcrRegionConfig region = ChkOcrManualRegion.IsChecked == true
+                ? new OcrRegionConfig(
+                    TopRatio: _currentProject.BlurY,
+                    HeightRatio: _currentProject.BlurH,
+                    LeftRatio: _currentProject.BlurX,
+                    WidthRatio: _currentProject.BlurW,
+                    Fps: fps,
+                    ModelLang: ocrModelLang)
+                : new OcrRegionConfig(Fps: fps, ModelLang: ocrModelLang);
+
+            await _pipeline.ExtractSubtitlesByOcrAsync(
+                _currentProject,
+                _config.FfmpegPath,
+                region,
+                progress,
+                enableDiarization: useDiarization);
+        }
+        else
+        {
+            await _pipeline.TranscribeAsync(
+                _currentProject,
+                progress,
+                mergeShortSentences: mergeShort,
+                enableDiarization: useDiarization);
+        }
+    }
+
     private async void BtnTranscribe_Click(object sender, RoutedEventArgs e)
     {
         if (_currentProject == null) return;
-        SetBusy(true, "Đang chạy Whisper nhận dạng giọng nói...");
+        bool isOcr = (CmbRecModel.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "OcrLite";
+        SetBusy(true, isOcr ? "Đang quét OCR phụ đề cứng trên video..." : "Đang chạy Whisper nhận dạng giọng nói...");
         try
         {
             _currentProject.SourceLang = GetSelectedSourceLang();
             _currentProject.DefaultVoice = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
-            bool mergeShort = ChkMergeSentences.IsEnabled && ChkMergeSentences.IsChecked == true;
 
-            await _pipeline.TranscribeAsync(
-                _currentProject,
-                CreateProgress(),
-                mergeShortSentences: mergeShort);
+            await RunStep1RecognitionAsync(CreateProgress());
 
             BindSegmentsToUi();
             UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
+            RefreshStep1ModelStates();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Lỗi nhận dạng giọng nói", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.Message, isOcr ? "Lỗi quét OCR phụ đề" : "Lỗi nhận dạng giọng nói",
+                MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -779,10 +827,9 @@ public partial class MainWindow : Window
             SyncInputsToProject();
             var voiceId = CmbVoice.SelectedValue?.ToString() ?? _currentProject.DefaultVoice;
             _currentProject.DefaultVoice = voiceId;
-            bool mergeShort = ChkMergeSentences.IsEnabled && ChkMergeSentences.IsChecked == true;
 
             var progress = CreateProgress();
-            await _pipeline.TranscribeAsync(_currentProject, progress, mergeShortSentences: mergeShort);
+            await RunStep1RecognitionAsync(progress);
             BindSegmentsToUi();
 
             await _pipeline.TranslateAsync(_currentProject, onlyMissing: false, progress);
@@ -887,6 +934,86 @@ public partial class MainWindow : Window
         Step1ChevronRotate.Angle = willOpen ? 90 : 0;
     }
 
+    private void SyncRecModelComboFromConfig()
+    {
+        if (CmbRecModel == null || _config == null) return;
+        var currentTag = (CmbRecModel.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        if (currentTag == "OcrLite") return;
+
+        var targetTag = (_config.WhisperModel ?? "Small").ToLowerInvariant() switch
+        {
+            "base" => "WhisperBase",
+            "medium" => "WhisperMedium",
+            "largev3turbo" => "WhisperLargeV3Turbo",
+            _ => "WhisperSmall"
+        };
+
+        foreach (ComboBoxItem item in CmbRecModel.Items)
+        {
+            if (string.Equals(item.Tag?.ToString(), targetTag, StringComparison.OrdinalIgnoreCase))
+            {
+                CmbRecModel.SelectedItem = item;
+                break;
+            }
+        }
+    }
+
+    private void RefreshStep1ModelStates()
+    {
+        if (BoxStep1Warning == null || TxtStep1Warning == null || ChkDiarization == null || RowDiarization == null)
+            return;
+
+        var tag = (CmbRecModel.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "WhisperSmall";
+        bool isOcr = tag == "OcrLite";
+
+        bool hasDiarization = SpeakerDiarizationModelManager.IsInstalled(_workspaceService.ModelsDir);
+        bool hasOcr = PaddleOcrSubtitleExtractor.IsModelInstalled(_workspaceService.ModelsDir);
+
+        // Tự động mở khóa công tắc Phân biệt người nói ngay khi đã tải model Sherpa-ONNX
+        ChkDiarization.IsEnabled = hasDiarization;
+        RowDiarization.Opacity = hasDiarization ? 1.0 : 0.45;
+        if (!hasDiarization)
+            ChkDiarization.IsChecked = false;
+        else if (_config != null)
+            ChkDiarization.IsChecked = _config.EnableSpeakerDiarization;
+
+        // Cập nhật hộp cảnh báo viền cam theo đúng mô hình còn thiếu (đủ hết thì ẩn luôn)
+        var missingNotes = new List<string>();
+        if (isOcr && !hasOcr)
+            missingNotes.Add("PaddleOCR v4 (~18 MB)");
+        if (!hasDiarization)
+            missingNotes.Add("Phân biệt người nói (~41 MB)");
+
+        if (missingNotes.Count == 0)
+        {
+            BoxStep1Warning.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            BoxStep1Warning.Visibility = Visibility.Visible;
+            TxtStep1Warning.Text =
+                $"Chưa tải: {string.Join(" & ", missingNotes)}. Mở Cài đặt AI → tab Mô hình AI để tải về máy.";
+        }
+    }
+
+    private void ChkDiarization_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || _config == null) return;
+        _config.EnableSpeakerDiarization = ChkDiarization.IsChecked == true;
+        _workspaceService.SaveConfig(_config);
+    }
+
+    private void ChkOcrManualRegion_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || _currentProject == null) return;
+        if (ChkOcrManualRegion.IsChecked == true)
+        {
+            // Tận dụng khung kéo thả sẵn có trên sân khấu video để người dùng khoanh vùng phụ đề gốc
+            ToggleBlurOverlay(true);
+            TxtMiniStatus.Text = "•  Kéo chỉnh khung cam trên video để chọn đúng vùng quét OCR phụ đề gốc";
+        }
+    }
+
     private void CmbRecModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TxtRecModelDesc == null || RowOcrEveryFrame == null || RowOcrManualRegion == null)
@@ -900,23 +1027,21 @@ public partial class MainWindow : Window
 
         if (isOcr)
         {
-            TxtRecModelDesc.Text = "Đọc phụ đề có sẵn trên video · chạy trên máy";
-            TxtStep1Warning.Text = "OCR Lite và Phân biệt người nói: máy này chưa cài đủ mô hình cần thiết.";
+            TxtRecModelDesc.Text = "Quét phụ đề cứng in trên video bằng PaddleOCR v4 · chạy trên máy";
             RowMergeSentences.Opacity = 0.45;
             ChkMergeSentences.IsEnabled = false;
         }
         else
         {
-            TxtRecModelDesc.Text = "Nhận dạng lời thoại từ âm thanh · chạy trên máy";
-            TxtStep1Warning.Text = "Phân biệt người nói: máy này chưa cài mô hình tách đa nhân vật.";
+            TxtRecModelDesc.Text = "Nhận dạng lời thoại từ âm thanh bằng Whisper · chạy trên máy";
             RowMergeSentences.Opacity = 1.0;
             ChkMergeSentences.IsEnabled = true;
 
-            // Đồng bộ nhanh lựa chọn Whisper vào cấu hình đang chạy
             var selectedWhisper = tag switch
             {
                 "WhisperBase" => "Base",
                 "WhisperMedium" => "Medium",
+                "WhisperLargeV3Turbo" => "LargeV3Turbo",
                 _ => "Small"
             };
             if (_config != null && _config.WhisperModel != selectedWhisper)
@@ -926,6 +1051,8 @@ public partial class MainWindow : Window
                 _pipeline = AiProviderFactory.CreatePipeline(_config, _workspaceService);
             }
         }
+
+        RefreshStep1ModelStates();
     }
     private void BtnToggleStep2Config_Click(object sender, RoutedEventArgs e)
     {
@@ -1717,6 +1844,7 @@ public partial class MainWindow : Window
     {
         _playbackTimer.Stop();
         StopLiveDubAudio();
+        VieNeuSidecarManager.Shutdown();
         try
         {
             if (_flyleafPlayer != null)
@@ -2724,6 +2852,8 @@ public partial class MainWindow : Window
             ReloadVoices();
             TxtMiniStatus.Text = "•  Đã lưu cài đặt AI mới";
         }
+        SyncRecModelComboFromConfig();
+        RefreshStep1ModelStates();
     }
     private void BtnBatchQueue_Click(object sender, RoutedEventArgs e)
     {

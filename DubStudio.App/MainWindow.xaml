@@ -243,6 +243,14 @@
                                                         </Border>
                                                     </StackPanel>
                                                 </ComboBoxItem>
+                                                <ComboBoxItem Tag="WhisperLargeV3Turbo">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="Whisper Large-v3-Turbo" VerticalAlignment="Center"/>
+                                                        <Border Background="#2B2413" CornerRadius="4" Padding="5,1" Margin="8,0,0,0">
+                                                            <TextBlock Text="LOCAL" FontSize="9.5" FontWeight="Bold" Foreground="#E5B84B"/>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </ComboBoxItem>
                                                 <ComboBoxItem Tag="OcrLite">
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                         <TextBlock Text="DubStudio OCR Lite" VerticalAlignment="Center"/>
@@ -276,7 +284,12 @@
 
                                                 <!-- Tùy chọn OCR 2: Chọn vùng thủ công -->
                                                 <DockPanel x:Name="RowOcrManualRegion" Margin="0,0,0,9" Visibility="Collapsed">
-                                                    <CheckBox x:Name="ChkOcrManualRegion" DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBox}" VerticalAlignment="Center"/>
+                                                    <CheckBox x:Name="ChkOcrManualRegion"
+                                                            DockPanel.Dock="Right"
+                                                            Style="{StaticResource SwitchCheckBox}"
+                                                            VerticalAlignment="Center"
+                                                            Checked="ChkOcrManualRegion_Changed"
+                                                            Unchecked="ChkOcrManualRegion_Changed"/>
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                         <Path Data="{StaticResource IconCrop}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0"/>
                                                         <TextBlock Text="Chọn vùng thủ công" FontSize="11" Foreground="#D4D4D8"/>
@@ -295,8 +308,14 @@
                                         </Border>
 
                                         <!-- Công tắc Phân biệt người nói (Tạm khóa chờ model Diarization) -->
-                                        <DockPanel Margin="4,0,4,10" Opacity="0.45">
-                                            <CheckBox x:Name="ChkDiarization" IsEnabled="False" DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBox}" VerticalAlignment="Center"/>
+                                        <DockPanel x:Name="RowDiarization" Margin="4,0,4,10" Opacity="0.45">
+                                            <CheckBox x:Name="ChkDiarization"
+                                                    IsEnabled="False"
+                                                    DockPanel.Dock="Right"
+                                                    Style="{StaticResource SwitchCheckBox}"
+                                                    VerticalAlignment="Center"
+                                                    Checked="ChkDiarization_Changed"
+                                                    Unchecked="ChkDiarization_Changed"/>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Path Data="{StaticResource IconSpeak}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0"/>
                                                 <TextBlock Text="Phân biệt người nói" FontSize="11.5" Foreground="#C4C4CC"/>
