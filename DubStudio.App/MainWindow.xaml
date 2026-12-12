@@ -413,11 +413,11 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0" Text="AI dịch" FontSize="11.5" Foreground="#9A9AA6" VerticalAlignment="Center"/>
-                                            <ComboBox x:Name="CmbQuickAiProvider" Grid.Column="1" SelectionChanged="CmbQuickAiProvider_SelectionChanged">
-                                                <ComboBoxItem Tag="Gemini" Content="Google Gemini API" IsSelected="True"/>
-                                                <ComboBoxItem Tag="OpenAiCompatible" Content="OpenAI-Compatible"/>
-                                                <ComboBoxItem Tag="FreeWeb" Content="Dịch miễn phí (0đ · Không cần Key)"/>
-                                            </ComboBox>
+                                            <ComboBox x:Name="CmbQuickAiProvider"
+                                                    Grid.Column="1"
+                                                    DisplayMemberPath="DisplayName"
+                                                    SelectedValuePath="Id"
+                                                    SelectionChanged="CmbQuickAiProvider_SelectionChanged"/>
                                         </Grid>
 
                                         <!-- Hàng 3: Model -->
@@ -427,12 +427,11 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0" Text="Model" FontSize="11.5" Foreground="#9A9AA6" VerticalAlignment="Center"/>
-                                            <ComboBox x:Name="CmbQuickModel" Grid.Column="1" SelectionChanged="CmbQuickModel_SelectionChanged">
-                                                <ComboBoxItem Content="gemini-3.5-flash-lite" IsSelected="True"/>
-                                                <ComboBoxItem Content="gemini-2.5-pro"/>
-                                                <ComboBoxItem Content="gpt-4o-mini"/>
-                                                <ComboBoxItem Content="deepseek-chat"/>
-                                            </ComboBox>
+                                            <ComboBox x:Name="CmbQuickModel"
+                                                    Grid.Column="1"
+                                                    IsEditable="True"
+                                                    SelectionChanged="CmbQuickModel_SelectionChanged"
+                                                    LostFocus="CmbQuickModel_LostFocus"/>
                                         </Grid>
 
                                         <!-- Hàng 4: Kiểu dịch + Nút bút chì sửa prompt -->

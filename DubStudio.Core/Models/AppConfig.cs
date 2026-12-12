@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 namespace DubStudio.Core.Models;
 
 public class AppConfig
@@ -70,4 +71,236 @@ public class AppConfig
 
     /// <summary>Thư mục xuất video mặc định (để trống = lưu trong thư mục workspace của từng dự án).</summary>
     public string CustomExportDirectory { get; set; } = string.Empty;
+    public bool AutoExtendSlotForTts { get; set; } = true;
+    // =========================================================================
+    // HỒ SƠ API ĐỘC LẬP THEO TỪNG HÃNG (MASTER-DETAIL)
+    // =========================================================================
+    public string ActiveTranslatorProfileId { get; set; } = "gemini";
+    public List<AiProviderProfile> AiProviderProfiles { get; set; } = new();
+
+    public void EnsureProviderProfilesInitialized()
+    {
+        var defaults = CreateDefaultProfiles();
+
+        if (AiProviderProfiles == null || AiProviderProfiles.Count == 0)
+        {
+            AiProviderProfiles = defaults;
+            MigrateLegacyConfigIntoProfiles();
+            return;
+        }
+
+        // Bổ sung các hãng mới nếu file config.json cũ bị thiếu
+        foreach (var def in defaults)
+        {
+            if (!AiProviderProfiles.Any(p => string.Equals(p.Id, def.Id, StringComparison.OrdinalIgnoreCase)))
+                AiProviderProfiles.Add(def);
+        }
+
+        if (string.IsNullOrWhiteSpace(ActiveTranslatorProfileId) ||
+            !AiProviderProfiles.Any(p => p.Id.Equals(ActiveTranslatorProfileId, StringComparison.OrdinalIgnoreCase)))
+        {
+            ActiveTranslatorProfileId = "freeweb";
+        }
+    }
+
+    public AiProviderProfile GetActiveTranslatorProfile()
+    {
+        EnsureProviderProfilesInitialized();
+        return AiProviderProfiles.FirstOrDefault(p =>
+                   string.Equals(p.Id, ActiveTranslatorProfileId, StringComparison.OrdinalIgnoreCase))
+               ?? AiProviderProfiles[0];
+    }
+
+    /// <summary>
+    /// Đồng bộ hãng đang chọn ngược ra các trường cũ để giữ nguyên tương thích với AiProviderFactory & BatchQueueWindow.
+    /// </summary>
+    public void SyncActiveProfileToLegacyFields()
+    {
+        var active = GetActiveTranslatorProfile();
+        TranslatorProviderType = active.Protocol;
+
+        if (string.Equals(active.Protocol, "Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            GeminiApiKey = active.ApiKeys;
+            if (!string.IsNullOrWhiteSpace(active.Model)) GeminiModel = active.Model;
+            GeminiFallbackModels = active.FallbackModels;
+        }
+        else if (string.Equals(active.Protocol, "OpenAiCompatible", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenAiBaseUrl = active.BaseUrl;
+            OpenAiApiKey = active.ApiKeys;
+            if (!string.IsNullOrWhiteSpace(active.Model)) OpenAiModel = active.Model;
+            OpenAiFallbackModels = active.FallbackModels;
+        }
+    }
+
+    private void MigrateLegacyConfigIntoProfiles()
+    {
+        var gemini = AiProviderProfiles.FirstOrDefault(p => p.Id == "gemini");
+        if (gemini != null && !string.IsNullOrWhiteSpace(GeminiApiKey))
+        {
+            gemini.ApiKeys = GeminiApiKey;
+            if (!string.IsNullOrWhiteSpace(GeminiModel)) gemini.Model = GeminiModel;
+            if (!string.IsNullOrWhiteSpace(GeminiFallbackModels)) gemini.FallbackModels = GeminiFallbackModels;
+        }
+
+        if (!string.IsNullOrWhiteSpace(OpenAiBaseUrl) || !string.IsNullOrWhiteSpace(OpenAiApiKey))
+        {
+            string url = (OpenAiBaseUrl ?? string.Empty).ToLowerInvariant();
+            string targetId = url.Contains("deepseek") ? "deepseek"
+                : url.Contains("groq") ? "groq"
+                : url.Contains("openrouter") ? "openrouter"
+                : url.Contains("nvidia") ? "nvidia"
+                : url.Contains("11434") || url.Contains("localhost") || url.Contains("127.0.0.1") ? "ollama"
+                : "custom";
+
+            var matched = AiProviderProfiles.FirstOrDefault(p => p.Id == targetId);
+            if (matched != null)
+            {
+                if (!string.IsNullOrWhiteSpace(OpenAiBaseUrl)) matched.BaseUrl = OpenAiBaseUrl;
+                matched.ApiKeys = OpenAiApiKey;
+                if (!string.IsNullOrWhiteSpace(OpenAiModel)) matched.Model = OpenAiModel;
+                if (!string.IsNullOrWhiteSpace(OpenAiFallbackModels)) matched.FallbackModels = OpenAiFallbackModels;
+            }
+
+            if (string.Equals(TranslatorProviderType, "OpenAiCompatible", StringComparison.OrdinalIgnoreCase))
+                ActiveTranslatorProfileId = targetId;
+        }
+
+        if (string.Equals(TranslatorProviderType, "FreeWeb", StringComparison.OrdinalIgnoreCase))
+            ActiveTranslatorProfileId = "freeweb";
+        else if (string.Equals(TranslatorProviderType, "Gemini", StringComparison.OrdinalIgnoreCase))
+            ActiveTranslatorProfileId = "gemini";
+    }
+
+    private static List<AiProviderProfile> CreateDefaultProfiles() => new()
+    {
+        new()
+        {
+            Id = "freeweb",
+            DisplayName = "Dịch miễn phí (Edge + Google)",
+            Protocol = "FreeWeb",
+            RequiresKey = false,
+            SupportsVision = false,
+            HelpNote = "Chạy ngay 0đ không cần API Key. Phù hợp tin tức, video ngắn không yêu cầu xưng hô phức tạp."
+        },
+        new()
+        {
+            Id = "gemini",
+            DisplayName = "Google Gemini",
+            Protocol = "Gemini",
+            BaseUrl = "https://generativelanguage.googleapis.com/v1beta",
+            Model = "gemini-3.5-flash-lite",
+            FallbackModels = "gemini-3.8-flash",
+            SupportsVision = true,
+            RequiresKey = true,
+            HelpNote = "Hỗ trợ đọc 5 khung hình lập Hồ sơ phim. Dán nhiều key (mỗi dòng 1 key) để tự xoay vòng khi gặp 429.",
+            CachedModels = new() { "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite" }
+        },
+        new()
+        {
+            Id = "groq",
+            DisplayName = "Groq (Miễn phí · Siêu nhanh)",
+            Protocol = "OpenAiCompatible",
+            BaseUrl = "https://api.groq.com/openai/v1",
+            Model = "qwen/qwen3.8-27b",
+            FallbackModels = "openai/gpt-oss-120b, openai/gpt-oss-20b",
+            SupportsVision = false,
+            RequiresKey = true,
+            HelpNote = "Đăng ký bằng Gmail tại console.groq.com (không cần SMS). Qwen dịch Trung/Anh sang Việt rất tự nhiên.",
+            CachedModels = new() { "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b" }
+        },
+        new()
+        {
+            Id = "deepseek",
+            DisplayName = "DeepSeek (Siêu rẻ · Batch mượt)",
+            Protocol = "OpenAiCompatible",
+            BaseUrl = "https://api.deepseek.com/v1",
+            Model = "deepseek-flash",
+            FallbackModels = "deepseek-v4-pro",
+            SupportsVision = true,
+            RequiresKey = true,
+            HelpNote = "Nạp tối thiểu $2 tại platform.deepseek.com để chạy hàng trăm video, gần như không gặp 429.",
+            CachedModels = new() { "deepseek-flash", "deepseek-v4-pro" }
+        },
+        new()
+        {
+            Id = "openrouter",
+            DisplayName = "OpenRouter (Nhiều model :free)",
+            Protocol = "OpenAiCompatible",
+            BaseUrl = "https://openrouter.ai/api/v1",
+            Model = "qwen/qwen3-235b-a22b:free",
+            FallbackModels = "deepseek/deepseek-r1:free",
+            SupportsVision = false,
+            RequiresKey = true,
+            HelpNote = "Lấy key tại openrouter.ai. Bấm Tải model để lọc các model có đuôi :free.",
+            CachedModels = new() { "qwen/qwen3-235b-a22b:free", "deepseek/deepseek-r1:free" }
+        },
+        new()
+        {
+            Id = "nvidia",
+            DisplayName = "NVIDIA NIM (40 RPM)",
+            Protocol = "OpenAiCompatible",
+            BaseUrl = "https://integrate.api.nvidia.com/v1",
+            Model = "deepseek-ai/deepseek-v3.2",
+            FallbackModels = "qwen/qwen3-next-80b-a3b-instruct",
+            SupportsVision = false,
+            RequiresKey = true,
+            HelpNote = "Lấy key nvapi-... miễn phí tại build.nvidia.com, bấm Tải model để chọn model đang mở.",
+            CachedModels = new() { "deepseek-ai/deepseek-v3.2", "qwen/qwen3-next-80b-a3b-instruct" }
+        },
+        new()
+        {
+            Id = "ollama",
+            DisplayName = "Ollama (Offline trên máy · 0đ)",
+            Protocol = "OpenAiCompatible",
+            BaseUrl = "http://127.0.0.1:11434/v1",
+            Model = "qwen2.5:7b",
+            FallbackModels = "",
+            SupportsVision = false,
+            RequiresKey = false,
+            HelpNote = "Chạy hoàn toàn offline không cần API Key. Khởi động Ollama và chạy 'ollama pull qwen2.5:7b'.",
+            CachedModels = new() { "qwen2.5:7b", "qwen3:8b", "qwen2.5:3b" }
+        },
+        new()
+        {
+            Id = "custom",
+            DisplayName = "Custom API (Proxy tùy chỉnh)",
+            Protocol = "OpenAiCompatible",
+            BaseUrl = "https://api.openai.com/v1",
+            Model = "gpt-4o-mini",
+            FallbackModels = "",
+            SupportsVision = false,
+            RequiresKey = true,
+            HelpNote = "Dùng cho mọi endpoint tương thích chuẩn OpenAI (/v1/chat/completions).",
+            CachedModels = new() { "gpt-4o-mini" }
+        }
+    };
+}
+
+public class AiProviderProfile
+{
+    public string Id { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    /// <summary>"FreeWeb" | "Gemini" | "OpenAiCompatible"</summary>
+    public string Protocol { get; set; } = "OpenAiCompatible";
+    public string BaseUrl { get; set; } = string.Empty;
+    public string ApiKeys { get; set; } = string.Empty;
+    public string Model { get; set; } = string.Empty;
+    public string FallbackModels { get; set; } = string.Empty;
+    public bool SupportsVision { get; set; }
+    public bool RequiresKey { get; set; } = true;
+    public string HelpNote { get; set; } = string.Empty;
+    public List<string> CachedModels { get; set; } = new();
+
+    [JsonIgnore]
+    public bool IsConfigured =>
+        !RequiresKey || !string.IsNullOrWhiteSpace(ApiKeys);
+
+    [JsonIgnore]
+    public string FirstApiKey =>
+        (ApiKeys ?? string.Empty)
+            .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(k => k.Trim())
+            .FirstOrDefault() ?? string.Empty;
 }

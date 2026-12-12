@@ -363,7 +363,9 @@
                                     <CheckBox x:Name="ChkSendKeyframes"
                                               Content="Đọc 5 khung hình đầu video (1 lần duy nhất) để lập Hồ sơ phim &amp; xưng hô"
                                               Margin="0,0,0,8"/>
-
+                                    <CheckBox x:Name="ChkAutoExtendSlot"
+                                            Content="Tự nới khung thời lượng vào khoảng lặng khi lời đọc dài hơn thoại gốc (giảm méo tiếng)"
+                                            Margin="0,0,0,8"/>
                                     <CheckBox x:Name="ChkAutoShortenOverflow"
                                               Content="Tự động gọi AI rút gọn các câu tràn khung ngay sau khi tạo giọng xong"
                                               Margin="0,0,0,8"/>
@@ -549,108 +551,216 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- ==================== TAB 2: KHÓA API ==================== -->
-                        <StackPanel x:Name="PanelTabApiKeys" Visibility="Collapsed">
-                            <Border Style="{StaticResource SectionCard}">
-                                <StackPanel>
-                                    <TextBlock Text="NHÀ CUNG CẤP DỊCH THUẬT CHÍNH" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,8"/>
-                                    <ComboBox x:Name="CmbTranslatorProvider" SelectionChanged="CmbTranslatorProvider_SelectionChanged">
-                                        <ComboBoxItem Content="Google Gemini API (Khuyên dùng · Hỗ trợ phân tích khung hình)" Tag="Gemini"/>
-                                        <ComboBoxItem Content="OpenAI-Compatible (OpenAI, DeepSeek, Groq, OpenRouter, Ollama...)" Tag="OpenAiCompatible"/>
-                                        <ComboBoxItem Content="Dịch nhanh miễn phí (Edge + Google Web · 0đ · Không cần API Key)" Tag="FreeWeb"/>
-                                    </ComboBox>
-                                </StackPanel>
+                        <!-- ==================== TAB 2: KHÓA API (2 CỘT MASTER-DETAIL) ==================== -->
+                        <Grid x:Name="PanelTabApiKeys" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- CỘT TRÁI: DANH SÁCH NHÀ CUNG CẤP -->
+                            <Border Grid.Column="0" Style="{StaticResource SectionCard}" Padding="8" Margin="0">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Top"
+                                            Text="NHÀ CUNG CẤP DỊCH"
+                                            FontSize="10.5"
+                                            FontWeight="Bold"
+                                            Foreground="#E5B84B"
+                                            Margin="6,4,6,8"/>
+
+                                    <ListBox x:Name="ListAiProfiles"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                            SelectionChanged="ListAiProfiles_SelectionChanged">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                <Setter Property="Padding" Value="0"/>
+                                                <Setter Property="Margin" Value="0,0,0,5"/>
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="Cursor" Value="Hand"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <Border x:Name="ItemBd"
+                                                                    Background="#141418"
+                                                                    BorderBrush="#252530"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="8"
+                                                                    Padding="9,8">
+                                                                <ContentPresenter/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#1E1E26"/>
+                                                                    <Setter TargetName="ItemBd" Property="BorderBrush" Value="#3A3A4A"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#252014"/>
+                                                                    <Setter TargetName="ItemBd" Property="BorderBrush" Value="#E5B84B"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel>
+                                                    <Ellipse DockPanel.Dock="Left"
+                                                            Width="8" Height="8"
+                                                            Fill="{Binding StatusDotBrush}"
+                                                            VerticalAlignment="Center"
+                                                            Margin="0,0,8,0"/>
+                                                    <StackPanel>
+                                                        <DockPanel>
+                                                            <Border DockPanel.Dock="Right"
+                                                                    Visibility="{Binding ActiveBadgeVisibility}"
+                                                                    Background="#E5B84B"
+                                                                    CornerRadius="4"
+                                                                    Padding="5,1"
+                                                                    Margin="4,0,0,0">
+                                                                <TextBlock Text="ĐANG DÙNG" FontSize="8.5" FontWeight="Black" Foreground="#121214"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding DisplayName}"
+                                                                    FontSize="12"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="#F4F4F5"
+                                                                    TextTrimming="CharacterEllipsis"/>
+                                                        </DockPanel>
+                                                        <TextBlock Text="{Binding SubLabel}"
+                                                                FontSize="10.5"
+                                                                Foreground="#8E8E9B"
+                                                                TextTrimming="CharacterEllipsis"
+                                                                Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </DockPanel>
                             </Border>
 
-                            <!-- Khối Google Gemini -->
-                            <Border x:Name="PanelGemini" Style="{StaticResource SectionCard}">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="GOOGLE GEMINI API" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
-                                        <CheckBox x:Name="ChkMaskGeminiKey" Content="Ẩn khóa API" HorizontalAlignment="Right" IsChecked="True" Click="ToggleKeyMask_Click"/>
-                                    </DockPanel>
-
-                                    <TextBlock Text="Danh sách Gemini API Key (mỗi dòng 1 key để tự xoay vòng khi gặp 429)" FontSize="11.5" Foreground="#A1A1AA" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtGeminiKey"
-                                             Height="68"
-                                             AcceptsReturn="True"
-                                             TextWrapping="NoWrap"
-                                             VerticalScrollBarVisibility="Auto"
-                                             Visibility="Collapsed"
-                                             Margin="0,0,0,10"/>
-                                    <Border x:Name="BoxGeminiKeyMasked" Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
-                                        <TextBlock x:Name="TxtGeminiKeyMasked" Text="(Chưa nhập khóa API)" FontFamily="Consolas" FontSize="12" Foreground="#A1A1AA" TextWrapping="Wrap"/>
-                                    </Border>
-
-                                    <TextBlock Text="Gemini Model chính" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                    <Grid Margin="0,0,0,6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="8"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox Grid.Column="0" x:Name="TxtGeminiModel"/>
-                                        <Button Grid.Column="2" x:Name="BtnFetchGeminiModels" Content="↻ Quét model" Click="BtnFetchGeminiModels_Click" Padding="10,4"/>
-                                    </Grid>
-
-                                    <ComboBox x:Name="CmbGeminiFetched" Margin="0,2,0,8" SelectionChanged="CmbGeminiFetched_SelectionChanged" Visibility="Collapsed"/>
-
-                                    <TextBlock Text="Model dự phòng khi gặp 503/404 (cách nhau bằng dấu phẩy)" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,4"/>
-                                    <TextBox x:Name="TxtGeminiFallbackModels" ToolTip="Ví dụ: gemini-2.5-flash-lite, gemini-2.0-flash"/>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Khối OpenAI-Compatible -->
-                            <Border x:Name="PanelOpenAi" Style="{StaticResource SectionCard}">
-                                <StackPanel>
+                            <!-- CỘT PHẢI: CHI TIẾT HỒ SƠ ĐANG CHỌN -->
+                            <Border Grid.Column="2" Style="{StaticResource SectionCard}" Margin="0">
+                                <StackPanel x:Name="PanelProfileDetail">
+                                    <!-- Header hãng + nút Đặt làm mặc định -->
                                     <DockPanel Margin="0,0,0,8">
-                                        <TextBlock Text="OPENAI-COMPATIBLE API" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
-                                        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-                                            <Button Click="BtnPresetDeepSeek_Click" Content="DeepSeek" FontSize="10.5" Margin="0,0,4,0" Padding="7,2"/>
-                                            <Button Click="BtnPresetGroq_Click" Content="Groq" FontSize="10.5" Margin="0,0,4,0" Padding="7,2"/>
-                                            <Button Click="BtnPresetOpenRouter_Click" Content="OpenRouter" FontSize="10.5" Margin="0,0,4,0" Padding="7,2"/>
-                                            <Button Click="BtnPresetOllama_Click" Content="Ollama" FontSize="10.5" Padding="7,2"/>
+                                        <Button x:Name="BtnSetActiveProfile"
+                                                DockPanel.Dock="Right"
+                                                Content="★ Đặt làm mặc định"
+                                                Click="BtnSetActiveProfile_Click"
+                                                Background="#252116"
+                                                BorderBrush="#7A5E22"
+                                                Foreground="#F5D06B"
+                                                Padding="10,4"
+                                                FontSize="11.5"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock x:Name="TxtProfileTitle" Text="Google Gemini" FontSize="14" FontWeight="Bold" Foreground="#F4F4F5"/>
+                                            <TextBlock x:Name="TxtProfileHelp" Text="" FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                         </StackPanel>
                                     </DockPanel>
 
-                                    <TextBlock Text="Base URL" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtOpenAiBaseUrl" Margin="0,0,0,10"/>
+                                    <Border Height="1" Background="#282832" Margin="0,4,0,12"/>
 
-                                    <DockPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Danh sách API Key (mỗi dòng 1 key; để trống nếu dùng Ollama)" FontSize="11.5" Foreground="#A1A1AA" VerticalAlignment="Center"/>
-                                        <CheckBox x:Name="ChkMaskOpenAiKey" Content="Ẩn khóa API" HorizontalAlignment="Right" IsChecked="True" Click="ToggleKeyMask_Click"/>
-                                    </DockPanel>
+                                    <!-- Khối nhập API Key (ẩn với FreeWeb) -->
+                                    <StackPanel x:Name="PanelProfileKeySection" Margin="0,0,0,12">
+                                        <DockPanel Margin="0,0,0,5">
+                                            <TextBlock Text="API Key (dán mỗi dòng 1 key để xoay vòng khi gặp 429)" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <CheckBox x:Name="ChkMaskProfileKey" Content="Ẩn key" HorizontalAlignment="Right" IsChecked="True" Click="ChkMaskProfileKey_Click"/>
+                                        </DockPanel>
 
-                                    <TextBox x:Name="TxtOpenAiKey"
-                                             Height="64"
-                                             AcceptsReturn="True"
-                                             TextWrapping="NoWrap"
-                                             VerticalScrollBarVisibility="Auto"
-                                             Visibility="Collapsed"
-                                             Margin="0,0,0,10"/>
-                                    <Border x:Name="BoxOpenAiKeyMasked" Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
-                                        <TextBlock x:Name="TxtOpenAiKeyMasked" Text="(Chưa nhập khóa API)" FontFamily="Consolas" FontSize="12" Foreground="#A1A1AA" TextWrapping="Wrap"/>
+                                        <TextBox x:Name="TxtProfileApiKey"
+                                                Height="68"
+                                                AcceptsReturn="True"
+                                                TextWrapping="NoWrap"
+                                                VerticalScrollBarVisibility="Auto"
+                                                Visibility="Collapsed"
+                                                TextChanged="ProfileField_Changed"/>
+
+                                        <Border x:Name="BoxProfileKeyMasked"
+                                                Background="#141418"
+                                                BorderBrush="#2C2C38"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="10,8"
+                                                Cursor="Hand"
+                                                MouseLeftButtonDown="BoxProfileKeyMasked_MouseLeftButtonDown">
+                                            <TextBlock x:Name="TxtProfileKeyMasked"
+                                                    Text="(Chưa nhập khóa API — bấm vào đây hoặc bỏ tích Ẩn key để dán)"
+                                                    FontFamily="Consolas"
+                                                    FontSize="11.5"
+                                                    Foreground="#8E8E9B"
+                                                    TextWrapping="Wrap"/>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Khối chọn Model + Tải model (ẩn với FreeWeb) -->
+                                    <StackPanel x:Name="PanelProfileModelSection" Margin="0,0,0,12">
+                                        <TextBlock Text="Model dịch chính (có thể chọn hoặc tự gõ tên)" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="CmbProfileModel"
+                                                    Grid.Column="0"
+                                                    IsEditable="True"
+                                                    SelectionChanged="CmbProfileModel_SelectionChanged"
+                                                    LostFocus="CmbProfileModel_LostFocus"/>
+                                            <Button x:Name="BtnFetchProfileModels"
+                                                    Grid.Column="2"
+                                                    Content="↻ Tải model"
+                                                    Click="BtnFetchProfileModels_Click"
+                                                    Padding="10,4"/>
+                                        </Grid>
+
+                                        <TextBlock Text="Model dự phòng khi lỗi 429/503 (cách nhau bằng dấu phẩy)" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtProfileFallbackModels" Margin="0,0,0,10" TextChanged="ProfileField_Changed"/>
+
+                                        <!-- Mục Nâng cao thu gọn: Base URL & Vision -->
+                                        <Expander Header="Nâng cao (Base URL &amp; hỗ trợ đọc ảnh)" Foreground="#A1A1AA" FontSize="11.5">
+                                            <Border Background="#141418" BorderBrush="#282832" BorderThickness="1" CornerRadius="7" Padding="10" Margin="0,6,0,0">
+                                                <StackPanel>
+                                                    <TextBlock Text="Base URL Endpoint" FontSize="11" Foreground="#A1A1AA" Margin="0,0,0,4"/>
+                                                    <TextBox x:Name="TxtProfileBaseUrl" Margin="0,0,0,8" TextChanged="ProfileField_Changed"/>
+                                                    <CheckBox x:Name="ChkProfileVision"
+                                                            Content="Hãng/Model này hỗ trợ đọc 5 khung hình đầu video (Vision)"
+                                                            Checked="ProfileField_Changed"
+                                                            Unchecked="ProfileField_Changed"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Expander>
+                                    </StackPanel>
+
+                                    <!-- Thanh Kiểm tra kết nối trực tiếp -->
+                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="10">
+                                        <DockPanel>
+                                            <Button x:Name="BtnTestProfileConnection"
+                                                    DockPanel.Dock="Left"
+                                                    Content="⚡ Kiểm tra kết nối"
+                                                    Click="BtnTestProfileConnection_Click"
+                                                    Background="#252116"
+                                                    BorderBrush="#7A5E22"
+                                                    Foreground="#F5D06B"
+                                                    Padding="12,5"
+                                                    Margin="0,0,10,0"/>
+                                            <TextBlock x:Name="TxtProfileTestResult"
+                                                    Text="Bấm Kiểm tra để xác nhận Key và Model hoạt động trước khi lưu."
+                                                    FontSize="11.5"
+                                                    Foreground="#A1A1AA"
+                                                    TextWrapping="Wrap"
+                                                    VerticalAlignment="Center"/>
+                                        </DockPanel>
                                     </Border>
-
-                                    <TextBlock Text="Model chính" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                    <Grid Margin="0,0,0,6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="8"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox Grid.Column="0" x:Name="TxtOpenAiModel"/>
-                                        <Button Grid.Column="2" x:Name="BtnFetchOpenAiModels" Content="↻ Quét model" Click="BtnFetchOpenAiModels_Click" Padding="10,4"/>
-                                    </Grid>
-
-                                    <ComboBox x:Name="CmbOpenAiFetched" Margin="0,2,0,8" SelectionChanged="CmbOpenAiFetched_SelectionChanged" Visibility="Collapsed"/>
-
-                                    <TextBlock Text="Model dự phòng khi gặp 503/404 (cách nhau bằng dấu phẩy)" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,4"/>
-                                    <TextBox x:Name="TxtOpenAiFallbackModels"/>
                                 </StackPanel>
                             </Border>
-                        </StackPanel>
-
+                        </Grid>
                         <!-- ==================== TAB 3: THƯ MỤC & DỌN CACHE ==================== -->
                         <StackPanel x:Name="PanelTabStorage" Visibility="Collapsed">
                             <Border Style="{StaticResource SectionCard}">
@@ -776,6 +886,78 @@
                                                 <TextBlock x:Name="TxtVieNeuInstallStatus" Text="• Chưa cài đặt" FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
                                             </StackPanel>
                                         </DockPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                            <!-- Thẻ cài đặt Ollama + Model dịch Offline 0đ -->
+                            <Border Style="{StaticResource SectionCard}">
+                                <StackPanel>
+                                    <TextBlock Text="MÔ HÌNH DỊCH THUẬT OFFLINE 0Đ (OLLAMA + QWEN)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
+
+                                    <!-- Hàng 1: Trạng thái & nút cài Ollama -->
+                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                <Button x:Name="BtnInstallOllama"
+                                                        Content="⬇ Cài Ollama (1 chạm)"
+                                                        Click="BtnInstallOllama_Click"
+                                                        Background="#252116"
+                                                        BorderBrush="#7A5E22"
+                                                        Foreground="#F5D06B"
+                                                        Padding="11,5"/>
+                                                <Button x:Name="BtnStartOllama"
+                                                        Content="▶ Khởi chạy"
+                                                        Click="BtnStartOllama_Click"
+                                                        Visibility="Collapsed"
+                                                        Padding="10,5"
+                                                        Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                            <StackPanel>
+                                                <TextBlock Text="Ollama Runtime (Chạy AI dịch trên máy · Không cần API Key)" FontSize="12.5" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Tự tải và cài đặt ngầm không cần PowerShell, không giới hạn lượt dịch 429/402."
+                                                        FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
+                                                <TextBlock x:Name="TxtOllamaRuntimeStatus" Text="• Đang kiểm tra..." FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+
+                                    <!-- Hàng 2: Chọn & tải nhanh Model dịch Qwen -->
+                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12">
+                                        <StackPanel>
+                                            <TextBlock Text="Tải model dịch phim tiếng Trung / Anh → Việt" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="8"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="6"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox x:Name="CmbOllamaPullModel" Grid.Column="0">
+                                                    <ComboBoxItem Tag="qwen2.5:3b" Content="qwen2.5:3b (~1.9 GB · Laptop / Không GPU rời)" IsSelected="True"/>
+                                                    <ComboBoxItem Tag="qwen2.5:7b" Content="qwen2.5:7b (~4.7 GB · Máy có GPU 6–8 GB VRAM)"/>
+                                                    <ComboBoxItem Tag="qwen3:8b" Content="qwen3:8b (~5.2 GB · Đời mới · GPU 8 GB+ VRAM)"/>
+                                                </ComboBox>
+                                                <Button x:Name="BtnPullOllamaModel"
+                                                        Grid.Column="2"
+                                                        Content="⬇ Tải &amp; Dùng ngay"
+                                                        Click="BtnPullOllamaModel_Click"
+                                                        Padding="10,4"/>
+                                                <Button x:Name="BtnDeleteOllamaModel"
+                                                        Grid.Column="4"
+                                                        Content="Xóa"
+                                                        Click="BtnDeleteOllamaModel_Click"
+                                                        Background="#2B181A"
+                                                        BorderBrush="#7F2D36"
+                                                        Foreground="#FCA5A5"
+                                                        Padding="10,4"/>
+                                            </Grid>
+                                            <TextBlock x:Name="TxtOllamaModelsList"
+                                                    Text="Chưa có model Ollama nào trên máy."
+                                                    FontSize="11"
+                                                    Foreground="#8E8E9B"
+                                                    TextWrapping="Wrap"/>
+                                        </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>

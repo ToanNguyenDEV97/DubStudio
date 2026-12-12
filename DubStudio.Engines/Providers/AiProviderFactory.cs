@@ -30,6 +30,11 @@ public static class AiProviderFactory
     }
     public static IContextTranslator CreateTranslator(AppConfig config)
     {
+        config.EnsureProviderProfilesInitialized();
+        config.SyncActiveProfileToLegacyFields();
+        var activeProfile = config.GetActiveTranslatorProfile();
+        bool effectiveSendKeyframes = config.SendKeyframesForContext && activeProfile.SupportsVision;
+
         if (string.Equals(config.TranslatorProviderType, "FreeWeb", StringComparison.OrdinalIgnoreCase))
             return new FreeWebTranslator("vi");
 
@@ -40,7 +45,7 @@ public static class AiProviderFactory
                 config.OpenAiApiKey,
                 config.OpenAiModel,
                 config.OpenAiFallbackModels,
-                config.SendKeyframesForContext,
+                effectiveSendKeyframes,
                 config.MaxRetryCount);
         }
 
@@ -52,7 +57,7 @@ public static class AiProviderFactory
             config.GeminiApiKey,
             config.GeminiModel,
             config.GeminiFallbackModels,
-            config.SendKeyframesForContext,
+            effectiveSendKeyframes,
             config.MaxRetryCount);
     }
 
@@ -68,6 +73,14 @@ public static class AiProviderFactory
                 : new PassthroughAudioSeparator();
 
         int effectiveConcurrency = config.TtsProviderType == "VieNeuSidecar" ? 1 : config.TtsConcurrency;
-        return new DubbingPipeline(workspaceService, ffmpeg, transcriber, translator, tts, separator, effectiveConcurrency);
+        return new DubbingPipeline(
+            workspaceService,
+            ffmpeg,
+            transcriber,
+            translator,
+            tts,
+            separator,
+            effectiveConcurrency,
+            config.AutoExtendSlotForTts);
     }
 }

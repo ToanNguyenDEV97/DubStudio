@@ -114,6 +114,7 @@ public partial class SettingsWindow : Window
         UpdateTtsPanels();
         TxtFfmpegStatus.Text = DetectFfmpegSummary();
         ChkEnableVocalSep.IsChecked = Config.EnableVocalSeparation;
+        ChkAutoExtendSlot.IsChecked = Config.AutoExtendSlotForTts;
     }
 
     private string DetectFfmpegSummary()
@@ -348,202 +349,6 @@ public partial class SettingsWindow : Window
             BtnTestVieNeuSidecar.IsEnabled = true;
         }
     }
-
-    // =========================================================================
-    // TAB 2: KHÓA API (TÁCH TỪNG HÃNG + ẨN/HIỆN KEY)
-    // =========================================================================
-    private void LoadApiKeysTab()
-    {
-        CmbTranslatorProvider.SelectedIndex = Config.TranslatorProviderType switch
-        {
-            "OpenAiCompatible" => 1,
-            "FreeWeb" => 2,
-            _ => 0
-        };
-
-        TxtGeminiKey.Text = Config.GeminiApiKey;
-        TxtGeminiModel.Text = string.IsNullOrWhiteSpace(Config.GeminiModel) ? "gemini-3.5-flash-lite" : Config.GeminiModel;
-        TxtGeminiFallbackModels.Text = Config.GeminiFallbackModels;
-
-        TxtOpenAiBaseUrl.Text = Config.OpenAiBaseUrl;
-        TxtOpenAiKey.Text = Config.OpenAiApiKey;
-        TxtOpenAiModel.Text = Config.OpenAiModel;
-        TxtOpenAiFallbackModels.Text = Config.OpenAiFallbackModels;
-
-        UpdateApiMaskVisuals();
-        HighlightActiveTranslatorCard();
-    }
-
-    private void CmbTranslatorProvider_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        HighlightActiveTranslatorCard();
-
-    private void HighlightActiveTranslatorCard()
-    {
-        if (PanelGemini == null || PanelOpenAi == null) return;
-        var tag = (CmbTranslatorProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
-        bool isGemini = tag == "Gemini";
-        bool isOpenAi = tag == "OpenAiCompatible";
-
-        PanelGemini.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isGemini ? "#7A5E22" : "#282832"));
-        PanelOpenAi.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isOpenAi ? "#7A5E22" : "#282832"));
-        PanelGemini.Opacity = isGemini ? 1.0 : 0.72;
-        PanelOpenAi.Opacity = isOpenAi ? 1.0 : 0.72;
-    }
-
-    private void ToggleKeyMask_Click(object sender, RoutedEventArgs e) => UpdateApiMaskVisuals();
-
-    private void UpdateApiMaskVisuals()
-    {
-        if (TxtGeminiKey == null || TxtOpenAiKey == null) return;
-
-        bool maskGemini = ChkMaskGeminiKey.IsChecked == true;
-        TxtGeminiKey.Visibility = maskGemini ? Visibility.Collapsed : Visibility.Visible;
-        BoxGeminiKeyMasked.Visibility = maskGemini ? Visibility.Visible : Visibility.Collapsed;
-        TxtGeminiKeyMasked.Text = BuildMaskedSummary(TxtGeminiKey.Text);
-
-        bool maskOpenAi = ChkMaskOpenAiKey.IsChecked == true;
-        TxtOpenAiKey.Visibility = maskOpenAi ? Visibility.Collapsed : Visibility.Visible;
-        BoxOpenAiKeyMasked.Visibility = maskOpenAi ? Visibility.Visible : Visibility.Collapsed;
-        TxtOpenAiKeyMasked.Text = BuildMaskedSummary(TxtOpenAiKey.Text);
-    }
-
-    private static string BuildMaskedSummary(string rawKeys)
-    {
-        var keys = rawKeys
-            .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(k => k.Trim())
-            .Where(k => !string.IsNullOrWhiteSpace(k))
-            .ToList();
-
-        if (keys.Count == 0)
-            return "(Chưa nhập khóa API — bỏ tick 'Ẩn khóa API' để dán key)";
-
-        var preview = keys.Select(k =>
-            k.Length <= 8
-                ? new string('•', Math.Max(4, k.Length))
-                : $"{k[..4]}••••••••{k[^4..]}");
-
-        return $"{keys.Count} khóa API đã lưu:\n{string.Join("\n", preview)}";
-    }
-
-    private void BtnPresetDeepSeek_Click(object sender, RoutedEventArgs e)
-    {
-        TxtOpenAiBaseUrl.Text = "https://api.deepseek.com/v1";
-        TxtOpenAiModel.Text = "deepseek-chat";
-        TxtOpenAiFallbackModels.Text = string.Empty;
-        ChkSendKeyframes.IsChecked = false;
-    }
-
-    private void BtnPresetGroq_Click(object sender, RoutedEventArgs e)
-    {
-        TxtOpenAiBaseUrl.Text = "https://api.groq.com/openai/v1";
-        TxtOpenAiModel.Text = "llama-3.3-70b-versatile";
-        TxtOpenAiFallbackModels.Text = "llama-3.1-8b-instant";
-        ChkSendKeyframes.IsChecked = false;
-    }
-
-    private void BtnPresetOpenRouter_Click(object sender, RoutedEventArgs e)
-    {
-        TxtOpenAiBaseUrl.Text = "https://openrouter.ai/api/v1";
-        TxtOpenAiModel.Text = "google/gemini-2.5-flash";
-        TxtOpenAiFallbackModels.Text = "deepseek/deepseek-chat";
-        ChkSendKeyframes.IsChecked = true;
-    }
-
-    private void BtnPresetOllama_Click(object sender, RoutedEventArgs e)
-    {
-        TxtOpenAiBaseUrl.Text = "http://127.0.0.1:11434/v1";
-        TxtOpenAiKey.Text = string.Empty;
-        TxtOpenAiModel.Text = "qwen2.5:7b";
-        TxtOpenAiFallbackModels.Text = string.Empty;
-        ChkSendKeyframes.IsChecked = false;
-        UpdateApiMaskVisuals();
-    }
-
-    private async void BtnFetchGeminiModels_Click(object sender, RoutedEventArgs e)
-    {
-        BtnFetchGeminiModels.IsEnabled = false;
-        TxtStatusFooter.Text = "Đang kết nối Google AI lấy danh sách model Gemini...";
-        try
-        {
-            var models = await GeminiContextTranslator.FetchAvailableModelsAsync(TxtGeminiKey.Text);
-            if (models.Count == 0)
-            {
-                TxtStatusFooter.Text = "Không tìm thấy model Gemini nào khả dụng cho API Key này.";
-                return;
-            }
-
-            CmbGeminiFetched.ItemsSource = models;
-            CmbGeminiFetched.Visibility = Visibility.Visible;
-
-            var currentIdx = models.FindIndex(m => string.Equals(m, TxtGeminiModel.Text.Trim(), StringComparison.OrdinalIgnoreCase));
-            CmbGeminiFetched.SelectedIndex = currentIdx >= 0 ? currentIdx : 0;
-
-            if (string.IsNullOrWhiteSpace(TxtGeminiFallbackModels.Text) && models.Count > 1)
-            {
-                var primary = TxtGeminiModel.Text.Trim();
-                var fallbacks = models
-                    .Where(m => !string.Equals(m, primary, StringComparison.OrdinalIgnoreCase))
-                    .Take(2);
-                TxtGeminiFallbackModels.Text = string.Join(", ", fallbacks);
-            }
-
-            TxtStatusFooter.Text = $"Tìm thấy {models.Count} model Gemini đang hoạt động.";
-        }
-        catch (Exception ex)
-        {
-            TxtStatusFooter.Text = "Lỗi tải danh sách model Gemini.";
-            MessageBox.Show(ex.Message, "Lỗi quét model Gemini", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        finally
-        {
-            BtnFetchGeminiModels.IsEnabled = true;
-        }
-    }
-
-    private void CmbGeminiFetched_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (CmbGeminiFetched.SelectedItem is string model && !string.IsNullOrWhiteSpace(model))
-            TxtGeminiModel.Text = model;
-    }
-
-    private async void BtnFetchOpenAiModels_Click(object sender, RoutedEventArgs e)
-    {
-        BtnFetchOpenAiModels.IsEnabled = false;
-        TxtStatusFooter.Text = "Đang lấy danh sách model từ endpoint...";
-        try
-        {
-            var models = await OpenAiCompatibleTranslator.FetchAvailableModelsAsync(TxtOpenAiBaseUrl.Text, TxtOpenAiKey.Text);
-            if (models.Count == 0)
-            {
-                TxtStatusFooter.Text = "Endpoint không trả về model nào.";
-                return;
-            }
-
-            CmbOpenAiFetched.ItemsSource = models;
-            CmbOpenAiFetched.Visibility = Visibility.Visible;
-
-            var currentIdx = models.FindIndex(m => string.Equals(m, TxtOpenAiModel.Text.Trim(), StringComparison.OrdinalIgnoreCase));
-            CmbOpenAiFetched.SelectedIndex = currentIdx >= 0 ? currentIdx : 0;
-            TxtStatusFooter.Text = $"Tìm thấy {models.Count} model khả dụng.";
-        }
-        catch (Exception ex)
-        {
-            TxtStatusFooter.Text = "Lỗi tải danh sách model.";
-            MessageBox.Show(ex.Message, "Lỗi quét model", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        finally
-        {
-            BtnFetchOpenAiModels.IsEnabled = true;
-        }
-    }
-
-    private void CmbOpenAiFetched_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (CmbOpenAiFetched.SelectedItem is string model && !string.IsNullOrWhiteSpace(model))
-            TxtOpenAiModel.Text = model;
-    }
-
     // =========================================================================
     // TAB 3: THƯ MỤC & DỌN CACHE
     // =========================================================================
@@ -673,6 +478,7 @@ public partial class SettingsWindow : Window
         RefreshVocalSepStatus();
         RefreshDiarizationStatus();
         RefreshOcrModelStatus();
+        _ = RefreshOllamaStatusAsync();
     }
 
     private void RefreshVieNeuInstallStatus()
@@ -952,6 +758,185 @@ public partial class SettingsWindow : Window
         RefreshStorageStats();
         TxtStatusFooter.Text = "Đã xóa mô hình PaddleOCR v4.";
     }
+    private async Task RefreshOllamaStatusAsync()
+    {
+        if (TxtOllamaRuntimeStatus == null) return;
+        var st = await OllamaLocalManager.GetStatusAsync();
+
+        if (!st.IsInstalled)
+        {
+            TxtOllamaRuntimeStatus.Text = "• Chưa cài đặt — bấm 'Cài Ollama (1 chạm)' để cài tự động";
+            TxtOllamaRuntimeStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#8E8E9B"));
+            BtnInstallOllama.Visibility = Visibility.Visible;
+            BtnStartOllama.Visibility = Visibility.Collapsed;
+        }
+        else if (st.IsServerRunning)
+        {
+            TxtOllamaRuntimeStatus.Text = "✓ Đã cài đặt · Dịch vụ đang chạy (127.0.0.1:11434)";
+            TxtOllamaRuntimeStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4ADE80"));
+            BtnInstallOllama.Visibility = Visibility.Collapsed;
+            BtnStartOllama.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            TxtOllamaRuntimeStatus.Text = "✓ Đã cài trên máy · Dịch vụ đang tạm dừng (sẽ tự bật khi dịch)";
+            TxtOllamaRuntimeStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F5D06B"));
+            BtnInstallOllama.Visibility = Visibility.Collapsed;
+            BtnStartOllama.Visibility = Visibility.Visible;
+        }
+
+        if (st.InstalledModels.Count > 0)
+        {
+            TxtOllamaModelsList.Text = $"Model đã tải trên máy: {string.Join(", ", st.InstalledModels)}";
+            TxtOllamaModelsList.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#67E8F9"));
+        }
+        else
+        {
+            TxtOllamaModelsList.Text = st.IsInstalled
+                ? "Chưa tải model nào — chọn qwen2.5:3b rồi bấm 'Tải & Dùng ngay'."
+                : "Hãy bấm 'Cài Ollama (1 chạm)' ở trên trước khi tải model.";
+            TxtOllamaModelsList.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#8E8E9B"));
+        }
+    }
+
+    private async void BtnInstallOllama_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadCts != null)
+        {
+            MessageBox.Show("Đang có một tiến trình tải/cài đặt khác, hãy chờ xong hoặc bấm Hủy tải.", "Đang xử lý");
+            return;
+        }
+
+        _downloadCts = new CancellationTokenSource();
+        PanelDownloadProgress.Visibility = Visibility.Visible;
+        PbModelDownload.Value = 0;
+        BtnInstallOllama.IsEnabled = false;
+        try
+        {
+            var progress = new Progress<(double Percent, string Message)>(p =>
+            {
+                PbModelDownload.Value = p.Percent;
+                TxtDownloadStatus.Text = p.Message;
+            });
+
+            await OllamaLocalManager.InstallOllamaAsync(progress, _downloadCts.Token);
+            await RefreshOllamaStatusAsync();
+            TxtStatusFooter.Text = "Đã cài xong Ollama! Giờ bạn có thể chọn model và bấm 'Tải & Dùng ngay'.";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatusFooter.Text = "Đã hủy cài đặt Ollama.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi cài đặt Ollama", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            BtnInstallOllama.IsEnabled = true;
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            PanelDownloadProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void BtnStartOllama_Click(object sender, RoutedEventArgs e)
+    {
+        BtnStartOllama.IsEnabled = false;
+        try
+        {
+            await OllamaLocalManager.EnsureServerRunningAsync();
+            await RefreshOllamaStatusAsync();
+            TxtStatusFooter.Text = "Đã khởi chạy dịch vụ Ollama.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi khởi chạy Ollama", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            BtnStartOllama.IsEnabled = true;
+        }
+    }
+
+    private async void BtnPullOllamaModel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_downloadCts != null)
+        {
+            MessageBox.Show("Đang có một tiến trình tải khác, hãy chờ xong hoặc bấm Hủy tải.", "Đang tải");
+            return;
+        }
+
+        var modelName = (CmbOllamaPullModel.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "qwen2.5:3b";
+        _downloadCts = new CancellationTokenSource();
+        PanelDownloadProgress.Visibility = Visibility.Visible;
+        PbModelDownload.Value = 0;
+        BtnPullOllamaModel.IsEnabled = false;
+
+        try
+        {
+            var progress = new Progress<(double Percent, string Message)>(p =>
+            {
+                PbModelDownload.Value = p.Percent;
+                TxtDownloadStatus.Text = p.Message;
+            });
+
+            // Nếu máy chưa cài Ollama thì tự cài luôn trước khi kéo model
+            if (!OllamaLocalManager.IsInstalled)
+                await OllamaLocalManager.InstallOllamaAsync(progress, _downloadCts.Token);
+
+            await OllamaLocalManager.PullModelAsync(modelName, progress, _downloadCts.Token);
+
+            // Tự động gán model vừa tải vào hồ sơ Ollama và đặt làm mặc định
+            Config.EnsureProviderProfilesInitialized();
+            var ollamaProfile = Config.AiProviderProfiles.FirstOrDefault(p => p.Id == "ollama");
+            if (ollamaProfile != null)
+            {
+                ollamaProfile.Model = modelName;
+                if (!ollamaProfile.CachedModels.Contains(modelName, StringComparer.OrdinalIgnoreCase))
+                    ollamaProfile.CachedModels.Insert(0, modelName);
+                Config.ActiveTranslatorProfileId = "ollama";
+                Config.SyncActiveProfileToLegacyFields();
+                RefreshProfileList(selectId: "ollama");
+            }
+
+            await RefreshOllamaStatusAsync();
+            TxtStatusFooter.Text = $"Đã tải xong {modelName} và đặt Ollama làm nguồn dịch mặc định. Bấm 'Lưu cài đặt' để dùng!";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtStatusFooter.Text = $"Đã hủy tải model {modelName}.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi tải model Ollama", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            BtnPullOllamaModel.IsEnabled = true;
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            PanelDownloadProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void BtnDeleteOllamaModel_Click(object sender, RoutedEventArgs e)
+    {
+        var modelName = (CmbOllamaPullModel.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "qwen2.5:3b";
+        if (MessageBox.Show($"Xóa model Ollama '{modelName}' khỏi ổ cứng?", "Xóa model",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        try
+        {
+            await OllamaLocalManager.DeleteModelAsync(modelName);
+            await RefreshOllamaStatusAsync();
+            TxtStatusFooter.Text = $"Đã xóa model {modelName}.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Không xóa được model", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private async void BtnDownloadModel_Click(object sender, RoutedEventArgs e)
     {
@@ -1026,22 +1011,16 @@ public partial class SettingsWindow : Window
     // =========================================================================
     private void BtnSave_Click(object sender, RoutedEventArgs e)
     {
+        SaveCurrentProfileDetailToMemory();
+        Config.SyncActiveProfileToLegacyFields();
         Config.EnableVocalSeparation = ChkEnableVocalSep.IsChecked == true;
-        Config.TranslatorProviderType = (CmbTranslatorProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
-        Config.GeminiApiKey = TxtGeminiKey.Text.Trim();
-        Config.GeminiModel = string.IsNullOrWhiteSpace(TxtGeminiModel.Text) ? "gemini-3.5-flash-lite" : TxtGeminiModel.Text.Trim();
-        Config.GeminiFallbackModels = TxtGeminiFallbackModels.Text.Trim();
-
-        Config.OpenAiBaseUrl = string.IsNullOrWhiteSpace(TxtOpenAiBaseUrl.Text) ? "https://api.openai.com/v1" : TxtOpenAiBaseUrl.Text.Trim();
-        Config.OpenAiApiKey = TxtOpenAiKey.Text.Trim();
-        Config.OpenAiModel = string.IsNullOrWhiteSpace(TxtOpenAiModel.Text) ? "gpt-4o-mini" : TxtOpenAiModel.Text.Trim();
-        Config.OpenAiFallbackModels = TxtOpenAiFallbackModels.Text.Trim();
 
         var concTag = (CmbTtsConcurrency.SelectedItem as ComboBoxItem)?.Tag?.ToString();
         Config.TtsConcurrency = int.TryParse(concTag, out var c) ? Math.Clamp(c, 0, 6) : 0;
 
         Config.SendKeyframesForContext = ChkSendKeyframes.IsChecked == true;
         Config.AutoShortenOverflowAfterTts = ChkAutoShortenOverflow.IsChecked == true;
+        Config.AutoExtendSlotForTts = ChkAutoExtendSlot.IsChecked == true;
 
         var retryStr = (CmbMaxRetry.SelectedItem as ComboBoxItem)?.Content?.ToString();
         Config.MaxRetryCount = int.TryParse(retryStr, out var r) ? r : 3;
@@ -1100,6 +1079,245 @@ public partial class SettingsWindow : Window
                 : "• Chưa tải — sẽ tải tự động khi chạy hoặc bấm Tải về ngay";
             StatusBrush = new SolidColorBrush(
                 (Color)ColorConverter.ConvertFromString(installed ? "#4ADE80" : "#8E8E9B"));
+        }
+    }
+    private sealed class AiProfileListItem
+    {
+        public AiProviderProfile Profile { get; init; } = null!;
+        public string DisplayName => Profile.DisplayName;
+        public string SubLabel { get; init; } = string.Empty;
+        public Brush StatusDotBrush { get; init; } = Brushes.Gray;
+        public Visibility ActiveBadgeVisibility { get; init; } = Visibility.Collapsed;
+    }
+
+    private AiProviderProfile? _selectedProfile;
+    private bool _loadingProfileUi;
+
+    private void LoadApiKeysTab()
+    {
+        Config.EnsureProviderProfilesInitialized();
+        RefreshProfileList(selectId: Config.ActiveTranslatorProfileId);
+    }
+
+    private void RefreshProfileList(string? selectId = null)
+    {
+        string targetId = selectId ?? _selectedProfile?.Id ?? Config.ActiveTranslatorProfileId;
+        var items = Config.AiProviderProfiles.Select(p =>
+        {
+            bool isActive = string.Equals(p.Id, Config.ActiveTranslatorProfileId, StringComparison.OrdinalIgnoreCase);
+            bool ready = p.IsConfigured;
+            string sub = !p.RequiresKey
+                ? (p.Protocol == "FreeWeb" ? "Miễn phí · Không cần Key" : $"Offline · {p.Model}")
+                : (ready ? $"✓ Đã nhập key · {p.Model}" : "Chưa nhập API Key");
+
+            return new AiProfileListItem
+            {
+                Profile = p,
+                SubLabel = sub,
+                StatusDotBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(ready ? "#4ADE80" : "#52525B")),
+                ActiveBadgeVisibility = isActive ? Visibility.Visible : Visibility.Collapsed
+            };
+        }).ToList();
+
+        _loadingProfileUi = true;
+        ListAiProfiles.ItemsSource = items;
+        var chosen = items.FirstOrDefault(x => string.Equals(x.Profile.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                     ?? items.FirstOrDefault();
+        ListAiProfiles.SelectedItem = chosen;
+        _loadingProfileUi = false;
+
+        if (chosen != null)
+            BindProfileDetail(chosen.Profile);
+    }
+
+    private void ListAiProfiles_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingProfileUi) return;
+        SaveCurrentProfileDetailToMemory();
+
+        if (ListAiProfiles.SelectedItem is AiProfileListItem item)
+            BindProfileDetail(item.Profile);
+    }
+
+    private void BindProfileDetail(AiProviderProfile profile)
+    {
+        _loadingProfileUi = true;
+        _selectedProfile = profile;
+
+        TxtProfileTitle.Text = profile.DisplayName;
+        TxtProfileHelp.Text = profile.HelpNote;
+
+        bool isActive = string.Equals(profile.Id, Config.ActiveTranslatorProfileId, StringComparison.OrdinalIgnoreCase);
+        BtnSetActiveProfile.Content = isActive ? "✓ Đang dùng mặc định" : "★ Đặt làm mặc định";
+        BtnSetActiveProfile.IsEnabled = !isActive;
+
+        bool isFreeWeb = string.Equals(profile.Protocol, "FreeWeb", StringComparison.OrdinalIgnoreCase);
+        PanelProfileKeySection.Visibility = isFreeWeb ? Visibility.Collapsed : Visibility.Visible;
+        PanelProfileModelSection.Visibility = isFreeWeb ? Visibility.Collapsed : Visibility.Visible;
+
+        TxtProfileApiKey.Text = profile.ApiKeys ?? string.Empty;
+        TxtProfileFallbackModels.Text = profile.FallbackModels ?? string.Empty;
+        TxtProfileBaseUrl.Text = profile.BaseUrl ?? string.Empty;
+        TxtProfileBaseUrl.IsEnabled = !string.Equals(profile.Protocol, "Gemini", StringComparison.OrdinalIgnoreCase);
+        ChkProfileVision.IsChecked = profile.SupportsVision;
+
+        var models = new List<string>(profile.CachedModels ?? new List<string>());
+        if (!string.IsNullOrWhiteSpace(profile.Model) &&
+            !models.Contains(profile.Model, StringComparer.OrdinalIgnoreCase))
+            models.Insert(0, profile.Model);
+
+        CmbProfileModel.ItemsSource = models;
+        CmbProfileModel.Text = profile.Model ?? string.Empty;
+
+        ChkMaskProfileKey.IsChecked = !string.IsNullOrWhiteSpace(profile.ApiKeys);
+        ApplyProfileKeyMaskUi();
+
+        TxtProfileTestResult.Text = "Bấm Kiểm tra để xác nhận Key và Model hoạt động trước khi lưu.";
+        TxtProfileTestResult.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A1A1AA"));
+
+        _loadingProfileUi = false;
+    }
+
+    private void SaveCurrentProfileDetailToMemory()
+    {
+        if (_selectedProfile == null || _loadingProfileUi) return;
+        _selectedProfile.ApiKeys = TxtProfileApiKey.Text.Trim();
+        _selectedProfile.Model = CmbProfileModel.Text.Trim();
+        _selectedProfile.FallbackModels = TxtProfileFallbackModels.Text.Trim();
+        if (!string.Equals(_selectedProfile.Protocol, "Gemini", StringComparison.OrdinalIgnoreCase))
+            _selectedProfile.BaseUrl = TxtProfileBaseUrl.Text.Trim();
+        _selectedProfile.SupportsVision = ChkProfileVision.IsChecked == true;
+    }
+
+    private void ProfileField_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingProfileUi) return;
+        SaveCurrentProfileDetailToMemory();
+        UpdateMaskedKeyPreview();
+    }
+
+    private void CmbProfileModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingProfileUi || _selectedProfile == null) return;
+        if (CmbProfileModel.SelectedItem is string chosen && !string.IsNullOrWhiteSpace(chosen))
+            _selectedProfile.Model = chosen.Trim();
+    }
+
+    private void CmbProfileModel_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_loadingProfileUi || _selectedProfile == null) return;
+        _selectedProfile.Model = CmbProfileModel.Text.Trim();
+    }
+
+    private void ChkMaskProfileKey_Click(object sender, RoutedEventArgs e) => ApplyProfileKeyMaskUi();
+
+    private void BoxProfileKeyMasked_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        ChkMaskProfileKey.IsChecked = false;
+        ApplyProfileKeyMaskUi();
+        TxtProfileApiKey.Focus();
+    }
+
+    private void ApplyProfileKeyMaskUi()
+    {
+        bool masked = ChkMaskProfileKey.IsChecked == true;
+        TxtProfileApiKey.Visibility = masked ? Visibility.Collapsed : Visibility.Visible;
+        BoxProfileKeyMasked.Visibility = masked ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMaskedKeyPreview();
+    }
+
+    private void UpdateMaskedKeyPreview()
+    {
+        var lines = (TxtProfileApiKey.Text ?? string.Empty)
+            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .ToList();
+
+        if (lines.Count == 0)
+        {
+            TxtProfileKeyMasked.Text = _selectedProfile?.RequiresKey == false
+                ? "(Không bắt buộc API Key — bấm vào đây nếu muốn nhập)"
+                : "(Chưa nhập khóa API — bấm vào đây để dán)";
+            return;
+        }
+
+        var maskedLines = lines.Select(k =>
+            k.Length <= 10 ? new string('•', k.Length) : $"{k[..5]}••••••••{k[^4..]}");
+        TxtProfileKeyMasked.Text = string.Join(Environment.NewLine, maskedLines);
+    }
+
+    private void BtnSetActiveProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProfile == null) return;
+        SaveCurrentProfileDetailToMemory();
+        Config.ActiveTranslatorProfileId = _selectedProfile.Id;
+        Config.SyncActiveProfileToLegacyFields();
+        RefreshProfileList(selectId: _selectedProfile.Id);
+        TxtStatusFooter.Text = $"Đã chọn {_selectedProfile.DisplayName} làm nhà cung cấp dịch mặc định.";
+    }
+
+    private async void BtnFetchProfileModels_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProfile == null) return;
+        SaveCurrentProfileDetailToMemory();
+
+        BtnFetchProfileModels.IsEnabled = false;
+        TxtProfileTestResult.Text = "Đang tải danh sách model dịch thuật khả dụng...";
+        TxtProfileTestResult.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#67E8F9"));
+        try
+        {
+            var models = await AiProviderDiagnostics.FetchTranslationModelsAsync(_selectedProfile);
+            if (models.Count == 0)
+            {
+                TxtProfileTestResult.Text = "Không tìm thấy model văn bản nào từ máy chủ này.";
+                return;
+            }
+
+            _selectedProfile.CachedModels = models;
+            CmbProfileModel.ItemsSource = models;
+            if (!models.Contains(_selectedProfile.Model, StringComparer.OrdinalIgnoreCase))
+            {
+                _selectedProfile.Model = models[0];
+                CmbProfileModel.Text = models[0];
+            }
+
+            CmbProfileModel.IsDropDownOpen = true;
+            TxtProfileTestResult.Text = $"✓ Đã tải {models.Count} model dịch thuật (đã lọc bỏ Whisper/TTS/Guard).";
+            TxtProfileTestResult.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4ADE80"));
+        }
+        catch (Exception ex)
+        {
+            TxtProfileTestResult.Text = $"✗ {ex.Message}";
+            TxtProfileTestResult.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FCA5A5"));
+        }
+        finally
+        {
+            BtnFetchProfileModels.IsEnabled = true;
+        }
+    }
+
+    private async void BtnTestProfileConnection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProfile == null) return;
+        SaveCurrentProfileDetailToMemory();
+
+        BtnTestProfileConnection.IsEnabled = false;
+        TxtProfileTestResult.Text = "Đang gửi yêu cầu kiểm tra kết nối...";
+        TxtProfileTestResult.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#67E8F9"));
+        try
+        {
+            var res = await AiProviderDiagnostics.TestConnectionAsync(_selectedProfile);
+            TxtProfileTestResult.Text = res.Message;
+            TxtProfileTestResult.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(
+                res.Success ? "#4ADE80" : "#FCA5A5"));
+
+            if (res.Success)
+                RefreshProfileList(selectId: _selectedProfile.Id);
+        }
+        finally
+        {
+            BtnTestProfileConnection.IsEnabled = true;
         }
     }
 }

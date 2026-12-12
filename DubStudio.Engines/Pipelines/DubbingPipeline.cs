@@ -16,7 +16,9 @@ public class DubbingPipeline
     private readonly ITtsProvider _ttsProvider;
     private readonly IAudioSeparator _separator;
     private readonly int _ttsConcurrency;
+    private readonly bool _autoExtendSlotForTts;
     private readonly object _saveLock = new();
+    private readonly object _slotLock = new();
 
     public DubbingPipeline(
         WorkspaceService workspaceService,
@@ -25,7 +27,8 @@ public class DubbingPipeline
         IContextTranslator translator,
         ITtsProvider ttsProvider,
         IAudioSeparator separator,
-        int ttsConcurrency = 0)
+        int ttsConcurrency = 0,
+        bool autoExtendSlotForTts = true)
     {
         _workspaceService = workspaceService;
         _ffmpeg = ffmpeg;
@@ -34,6 +37,7 @@ public class DubbingPipeline
         _ttsProvider = ttsProvider;
         _separator = separator;
         _ttsConcurrency = ttsConcurrency;
+        _autoExtendSlotForTts = autoExtendSlotForTts;
     }
     private void SaveProjectSafe(ProjectData project)
     {
@@ -297,8 +301,21 @@ public class DubbingPipeline
         }
         var actualDur = await _ffmpeg.TrimSilenceAndConvertAsync(rawAudio, trimWav, ct);
 
+        // Nới End vào khoảng lặng trước câu kế tiếp nếu lời đọc dài hơn slot gốc
+        if (_autoExtendSlotForTts)
+        {
+            lock (_slotLock)
+            {
+                SlotAutoExtender.TryExtendToFit(
+                    project.Segments,
+                    seg,
+                    actualDur,
+                    project.VideoDuration);
+            }
+        }
+
         var speedCap = Math.Clamp(maxSafeSpeed, 1.0, 2.0);
-        var ratio = actualDur / seg.SlotDuration;
+        var ratio = actualDur / Math.Max(0.15, seg.SlotDuration);
 
         if (ratio <= 1.02)
         {
@@ -525,6 +542,8 @@ public class DubbingPipeline
                 progress,
                 ct);
             bgmPath = sep.BgmPath;
+            if (!string.IsNullOrWhiteSpace(bgmPath) && File.Exists(bgmPath) && effectiveOrigVol > 0.01)
+                effectiveOrigVol = Math.Max(effectiveOrigVol, 0.70);
         }
 
         progress?.Report("Đang ghép track lồng tiếng vào đúng từng mốc thời gian...");

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DubStudio.Core.Interfaces;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
@@ -7,6 +8,10 @@ namespace DubStudio.Engines.Providers;
 
 public class WhisperNetTranscriber : IAudioTranscriber
 {
+    private static readonly SemaphoreSlim FactoryLock = new(1, 1);
+    private static WhisperFactory? _cachedFactory;
+    private static string? _cachedModelPath;
+
     private readonly WorkspaceService _workspaceService;
     private readonly string _modelSizeName;
 
@@ -16,6 +21,76 @@ public class WhisperNetTranscriber : IAudioTranscriber
     {
         _workspaceService = workspaceService;
         _modelSizeName = modelSizeName;
+    }
+
+    /// <summary>
+    /// Nạp sẵn model vào RAM chạy ngầm (gọi khi mở video để tới lúc bấm Bước 1 là chạy ngay).
+    /// </summary>
+    public static async Task WarmUpAsync(string modelsDir, string modelSizeName, CancellationToken ct = default)
+    {
+        var modelInfo = WhisperModelManager.GetByKey(modelSizeName);
+        if (!WhisperModelManager.IsModelInstalled(modelInfo, modelsDir))
+            return;
+
+        var modelPath = WhisperModelManager.GetModelPath(modelInfo, modelsDir);
+        await GetOrLoadFactoryAsync(modelPath, progress: null, ct);
+    }
+
+    /// <summary>
+    /// Giải phóng bộ nhớ native của Whisper khi tắt ứng dụng.
+    /// </summary>
+    public static void ReleaseCachedModel()
+    {
+        FactoryLock.Wait();
+        try
+        {
+            _cachedFactory?.Dispose();
+            _cachedFactory = null;
+            _cachedModelPath = null;
+        }
+        finally
+        {
+            FactoryLock.Release();
+        }
+    }
+
+    private static async Task<WhisperFactory> GetOrLoadFactoryAsync(
+        string modelPath,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        await FactoryLock.WaitAsync(ct);
+        try
+        {
+            if (_cachedFactory != null &&
+                string.Equals(_cachedModelPath, modelPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return _cachedFactory;
+            }
+
+            _cachedFactory?.Dispose();
+            _cachedFactory = null;
+            _cachedModelPath = null;
+
+            var sw = Stopwatch.StartNew();
+            progress?.Report($"Đang nạp {Path.GetFileName(modelPath)} vào RAM (lần đầu)...");
+
+            var factory = await Task.Run(() =>
+                WhisperFactory.FromPath(modelPath, new WhisperFactoryOptions
+                {
+                    UseGpu = true
+                }), ct);
+
+            sw.Stop();
+            _cachedFactory = factory;
+            _cachedModelPath = modelPath;
+            progress?.Report($"Đã nạp model vào RAM ({sw.Elapsed.TotalSeconds:0.1}s) · Đang xử lý đoạn âm thanh đầu tiên...");
+            return factory;
+        }
+        finally
+        {
+            FactoryLock.Release();
+        }
     }
 
     private async Task<string> EnsureModelDownloadedAsync(IProgress<string>? progress, CancellationToken ct)
@@ -47,15 +122,18 @@ public class WhisperNetTranscriber : IAudioTranscriber
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
-        var modelInfo = WhisperModelManager.GetByKey(_modelSizeName);
         var modelPath = await EnsureModelDownloadedAsync(progress, ct);
+        var whisperFactory = await GetOrLoadFactoryAsync(modelPath, progress, ct);
 
-        progress?.Report($"Đang nạp {modelInfo.DisplayName} và nhận diện lời thoại...");
-        using var whisperFactory = WhisperFactory.FromPath(modelPath);
         var langCode = string.IsNullOrWhiteSpace(language) ? "auto" : language.Trim();
+        // Chừa lại 1 luồng cho giao diện WPF không bị khựng khi CPU chạy hết công suất
+        int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 12);
+
+        progress?.Report($"Đang chạy nhận diện lời thoại ({threads} luồng)...");
 
         using var processor = whisperFactory.CreateBuilder()
             .WithLanguage(langCode)
+            .WithThreads(threads)
             .Build();
 
         var segments = new List<SegmentItem>();
@@ -83,7 +161,6 @@ public class WhisperNetTranscriber : IAudioTranscriber
             progress?.Report($"Đang tách thoại: {segments.Count} đoạn ({result.End:mm\\:ss})...");
         }
 
-        // Việc gộp câu ngắn đã chuyển sang DubbingPipeline (SubtitleMerger) để tôn trọng ô tích 'Gộp câu' trên UI
         return new TranscriptionResult(detectedLang, segments);
     }
 }

@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private double _lastPlaybackTimelineSec;
     private readonly Stack<string> _undoStack = new();
     private readonly Stack<string> _redoStack = new();
+    private bool _syncingQuickAi;
     
 
     public MainWindow()
@@ -65,6 +66,8 @@ public partial class MainWindow : Window
         InitializeFlyleaf();
 
         _config = _workspaceService.LoadConfig();
+        _config.EnsureProviderProfilesInitialized();
+        _config.SyncActiveProfileToLegacyFields();
         _pipeline = AiProviderFactory.CreatePipeline(_config, _workspaceService);
         ReloadVoices();
 
@@ -135,6 +138,7 @@ public partial class MainWindow : Window
         PreviewKeyDown += MainWindow_PreviewKeyDown;
         Closed += (_, _) => DisposeFlyleaf();
         SyncRecModelComboFromConfig();
+        SyncStep2QuickApiUi();
         RefreshStep1ModelStates();
         RefreshAllCounters();
     }
@@ -500,6 +504,7 @@ public partial class MainWindow : Window
             BindSegmentsToUi(reloadTimelineCache: true);
             UpdateTimecodeDisplay(0);
             SyncBlurBoxVisualFromProject();
+            _ = Task.Run(() => WhisperNetTranscriber.WarmUpAsync(_workspaceService.ModelsDir, _config.WhisperModel));
         }
         catch (Exception ex)
         {
@@ -654,6 +659,8 @@ public partial class MainWindow : Window
         try
         {
             SyncInputsToProject();
+            if (string.Equals(_config.GetActiveTranslatorProfile().Id, "ollama", StringComparison.OrdinalIgnoreCase))
+                await OllamaLocalManager.EnsureServerRunningAsync(CreateProgress());
             await _pipeline.TranslateAsync(_currentProject, onlyMissing: false, CreateProgress());
             SyncFilmProfileFromProject();
             TimelineCtrl.LoadProject(_currentProject);
@@ -677,6 +684,8 @@ public partial class MainWindow : Window
         try
         {
             SyncInputsToProject();
+            if (string.Equals(_config.GetActiveTranslatorProfile().Id, "ollama", StringComparison.OrdinalIgnoreCase))
+                await OllamaLocalManager.EnsureServerRunningAsync(CreateProgress());
             await _pipeline.TranslateAsync(_currentProject, onlyMissing: true, CreateProgress());
             SyncFilmProfileFromProject();
             TimelineCtrl.LoadProject(_currentProject);
@@ -838,6 +847,9 @@ public partial class MainWindow : Window
 
             // Phân giọng (1 giọng hoặc Đa giọng) trước khi chạy TTS
             AssignVoicesForProject(voiceId, onlyEmptyVoice: false);
+
+            if (string.Equals(_config.GetActiveTranslatorProfile().Id, "ollama", StringComparison.OrdinalIgnoreCase))
+                await OllamaLocalManager.EnsureServerRunningAsync(CreateProgress());
 
             await _pipeline.SynthesizeAllAsync(_currentProject, onlyMissing: false, _maxDubSpeed, progress);
             if (_config.AutoShortenOverflowAfterTts && _currentProject.Segments.Any(s => s.Status == "overflow"))
@@ -1060,36 +1072,104 @@ public partial class MainWindow : Window
         PanelStep2Config.Visibility = willOpen ? Visibility.Visible : Visibility.Collapsed;
         Step2ChevronRotate.Angle = willOpen ? 90 : 0;
     }
+    private void SyncStep2QuickApiUi()
+    {
+        if (CmbQuickAiProvider == null || CmbQuickModel == null || _config == null) return;
+
+        _syncingQuickAi = true;
+        try
+        {
+            _config.EnsureProviderProfilesInitialized();
+            var active = _config.GetActiveTranslatorProfile();
+
+            // Chỉ hiện các hãng đã cấu hình sẵn sàng (hoặc đang được chọn làm mặc định)
+            var readyProfiles = _config.AiProviderProfiles
+                .Where(p => p.IsConfigured || string.Equals(p.Id, active.Id, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            CmbQuickAiProvider.ItemsSource = readyProfiles;
+            CmbQuickAiProvider.SelectedValue = active.Id;
+
+            BindQuickModelsForProfile(active);
+        }
+        finally
+        {
+            _syncingQuickAi = false;
+        }
+    }
+
+    private void BindQuickModelsForProfile(AiProviderProfile profile)
+    {
+        bool isFreeWeb = string.Equals(profile.Protocol, "FreeWeb", StringComparison.OrdinalIgnoreCase);
+        CmbQuickModel.IsEnabled = !isFreeWeb;
+
+        if (isFreeWeb)
+        {
+            CmbQuickModel.ItemsSource = new[] { "Edge + Google Web (Tự động)" };
+            CmbQuickModel.SelectedIndex = 0;
+            return;
+        }
+
+        var models = new List<string>(profile.CachedModels ?? new List<string>());
+        if (!string.IsNullOrWhiteSpace(profile.Model) &&
+            !models.Contains(profile.Model, StringComparer.OrdinalIgnoreCase))
+            models.Insert(0, profile.Model);
+
+        CmbQuickModel.ItemsSource = models;
+        CmbQuickModel.Text = profile.Model;
+    }
 
     private void CmbQuickAiProvider_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || _config == null) return;
-        var tag = (CmbQuickAiProvider.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Gemini";
+        if (_syncingQuickAi || !IsLoaded || _config == null) return;
+        if (CmbQuickAiProvider.SelectedItem is not AiProviderProfile chosen) return;
 
-        if (CmbQuickModel != null)
-            CmbQuickModel.IsEnabled = !string.Equals(tag, "FreeWeb", StringComparison.OrdinalIgnoreCase);
-
-        if (_config.TranslatorProviderType != tag)
+        _syncingQuickAi = true;
+        try
         {
-            _config.TranslatorProviderType = tag;
+            _config.ActiveTranslatorProfileId = chosen.Id;
+            _config.SyncActiveProfileToLegacyFields();
+            BindQuickModelsForProfile(chosen);
             _workspaceService.SaveConfig(_config);
             _pipeline = AiProviderFactory.CreatePipeline(_config, _workspaceService);
+            TxtMiniStatus.Text = $"•  Đã chuyển nguồn dịch: {chosen.DisplayName}";
+        }
+        finally
+        {
+            _syncingQuickAi = false;
         }
     }
 
     private void CmbQuickModel_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || _config == null) return;
-        var model = (CmbQuickModel.SelectedItem as ComboBoxItem)?.Content?.ToString();
-        if (string.IsNullOrWhiteSpace(model)) return;
+        if (_syncingQuickAi || !IsLoaded || _config == null) return;
+        if (CmbQuickModel.SelectedItem is string model && !string.IsNullOrWhiteSpace(model))
+            ApplyQuickModelChange(model);
+    }
 
-        if (_config.TranslatorProviderType == "OpenAiCompatible")
-            _config.OpenAiModel = model;
-        else
-            _config.GeminiModel = model;
+    private void CmbQuickModel_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_syncingQuickAi || !IsLoaded || _config == null) return;
+        ApplyQuickModelChange(CmbQuickModel.Text);
+    }
 
+    private void ApplyQuickModelChange(string? rawModel)
+    {
+        var active = _config.GetActiveTranslatorProfile();
+        if (string.Equals(active.Protocol, "FreeWeb", StringComparison.OrdinalIgnoreCase)) return;
+
+        var model = (rawModel ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(model) || string.Equals(active.Model, model, StringComparison.Ordinal))
+            return;
+
+        active.Model = model;
+        if (!active.CachedModels.Contains(model, StringComparer.OrdinalIgnoreCase))
+            active.CachedModels.Insert(0, model);
+
+        _config.SyncActiveProfileToLegacyFields();
         _workspaceService.SaveConfig(_config);
         _pipeline = AiProviderFactory.CreatePipeline(_config, _workspaceService);
+        TxtMiniStatus.Text = $"•  Model dịch hiện tại: {model}";
     }
 
     private void CmbTranslateStyle_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1845,6 +1925,8 @@ public partial class MainWindow : Window
         _playbackTimer.Stop();
         StopLiveDubAudio();
         VieNeuSidecarManager.Shutdown();
+        OllamaLocalManager.Shutdown();
+        WhisperNetTranscriber.ReleaseCachedModel();
         try
         {
             if (_flyleafPlayer != null)
@@ -2853,6 +2935,7 @@ public partial class MainWindow : Window
             TxtMiniStatus.Text = "•  Đã lưu cài đặt AI mới";
         }
         SyncRecModelComboFromConfig();
+        SyncStep2QuickApiUi();
         RefreshStep1ModelStates();
     }
     private void BtnBatchQueue_Click(object sender, RoutedEventArgs e)
