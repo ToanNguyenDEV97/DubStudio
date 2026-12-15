@@ -123,6 +123,9 @@ public class BatchRunOptions
     public SubtitleStyle? SubtitleStyle { get; set; }
     public string ExportDirectory { get; set; } = string.Empty;
     public bool ContinueOnError { get; set; } = true;
+    public bool EnableSpeakerDiarization { get; set; }
+    public bool MergeShortSentences { get; set; } = true;
+    public bool MultiVoiceMode { get; set; }
 }
 
 public record BatchRunSummary(

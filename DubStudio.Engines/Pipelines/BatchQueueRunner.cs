@@ -116,7 +116,12 @@ public class BatchQueueRunner
                 // Bước 2: Nhận dạng giọng nói (Whisper)
                 var asrProgress = new Progress<string>(msg => UpdateStep(30, msg));
                 UpdateStep(20, "Đang chạy Whisper nhận dạng giọng nói...");
-                await _pipeline.TranscribeAsync(project, asrProgress, ct);
+                await _pipeline.TranscribeAsync(
+                    project,
+                    asrProgress,
+                    ct,
+                    mergeShortSentences: options.MergeShortSentences,
+                    enableDiarization: options.EnableSpeakerDiarization);
 
                 // Bước 3: Dịch thuật theo ngữ cảnh
                 var transProgress = new Progress<string>(msg => UpdateStep(52, msg));
@@ -133,6 +138,9 @@ public class BatchQueueRunner
                 }
 
                 // Bước 4: Tạo giọng đọc thuyết minh đa luồng
+                if (options.MultiVoiceMode)
+                    _pipeline.AssignVoicesForSegments(project, options.DefaultVoice, multiVoiceMode: true);
+
                 var ttsProgress = new Progress<string>(msg => UpdateStep(76, msg));
                 UpdateStep(62, "Đang tạo giọng đọc thuyết minh...");
                 await _pipeline.SynthesizeAllAsync(

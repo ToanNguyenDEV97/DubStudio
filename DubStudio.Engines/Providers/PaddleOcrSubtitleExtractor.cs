@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DubStudio.Core.Models;
+using DubStudio.Engines.Media;
 using OpenCvSharp;
 using Sdcb.PaddleInference;
 using Sdcb.PaddleOCR;
@@ -16,7 +17,7 @@ public record OcrRegionConfig(
     double LeftRatio = 0.05,     // Lề trái 5%
     double WidthRatio = 0.90,    // Rộng 90%
     double Fps = 2.5,            // 2.5 khung/giây (mỗi 0.4s)
-    string ModelLang = "ChineseV4"); // ChineseV4 đọc tốt cả Trung + Anh + số
+    string ModelLang = "ChineseV5"); // PP-OCRv5 tương thích chuẩn Paddle 3.x đọc tốt Trung + Anh + số
 
 public static class PaddleOcrSubtitleExtractor
 {
@@ -26,8 +27,9 @@ public static class PaddleOcrSubtitleExtractor
     public static bool IsModelInstalled(string modelsDir)
     {
         var dir = GetOcrModelsDir(modelsDir);
-        return Directory.Exists(dir) &&
-               Directory.EnumerateFiles(dir, "*.pdmodel", SearchOption.AllDirectories).Any();
+        if (!Directory.Exists(dir)) return false;
+        return Directory.Exists(Path.Combine(dir, "PP-OCRv5_mobile_det_infer")) &&
+               Directory.Exists(Path.Combine(dir, "PP-OCRv5_mobile_rec_infer"));
     }
 
     public static long GetInstalledSizeBytes(string modelsDir)
@@ -47,7 +49,7 @@ public static class PaddleOcrSubtitleExtractor
 
     public static async Task<FullOcrModel> EnsureModelDownloadedAsync(
         string modelsDir,
-        string modelLang = "ChineseV4",
+        string modelLang = "ChineseV5",
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
@@ -55,13 +57,13 @@ public static class PaddleOcrSubtitleExtractor
         Directory.CreateDirectory(dir);
         Settings.GlobalModelDirectory = dir;
 
-        progress?.Report("Đang kiểm tra / tải mô hình PaddleOCR v4 (~18 MB)...");
-        var onlineModel = modelLang.Equals("EnglishV4", StringComparison.OrdinalIgnoreCase)
-            ? OnlineFullModels.EnglishV4
-            : OnlineFullModels.ChineseV4;
+        progress?.Report("Đang kiểm tra / tải mô hình PaddleOCR v5 (~18 MB)...");
+        var onlineModel = modelLang.StartsWith("English", StringComparison.OrdinalIgnoreCase)
+            ? OnlineFullModels.EnglishV5
+            : OnlineFullModels.ChineseV5;
 
         var model = await onlineModel.DownloadAsync(ct);
-        progress?.Report("Mô hình PaddleOCR v4 đã sẵn sàng.");
+        progress?.Report("Mô hình PaddleOCR v5 đã sẵn sàng.");
         return model;
     }
 
@@ -117,7 +119,7 @@ public static class PaddleOcrSubtitleExtractor
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        using var ocr = new PaddleOcrAll(model, PaddleDevice.Mkldnn())
+        using var ocr = new PaddleOcrAll(model, PaddleDevice.Blas())
         {
             AllowRotateDetection = false,
             Enable180Classification = false
@@ -314,19 +316,6 @@ public static class PaddleOcrSubtitleExtractor
             throw new InvalidOperationException($"FFmpeg trích khung hình OCR thất bại:\n{err}");
     }
 
-    private static string ResolveFfmpegPath(string? configured)
-    {
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
-            return configured;
-
-        var bundled = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe");
-        if (File.Exists(bundled)) return bundled;
-
-        var localData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DubStudio", "ffmpeg", "bin", "ffmpeg.exe");
-        if (File.Exists(localData)) return localData;
-
-        return "ffmpeg";
-    }
+    private static string ResolveFfmpegPath(string? configured) =>
+        FfmpegService.ResolveExecutablePath(configured, "ffmpeg");
 }

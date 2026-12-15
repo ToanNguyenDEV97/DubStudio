@@ -1,4 +1,4 @@
-﻿<Window x:Class="DubStudio.App.MainWindow"
+<Window x:Class="DubStudio.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:DubStudio.App.Controls"
@@ -814,7 +814,7 @@
                                 <ToggleButton x:Name="ToolColor" Style="{StaticResource ToolToggleButton}" ToolTip="Chỉnh màu video (Sắp ra mắt)" Click="ToolButton_Click">
                                     <Path Data="{StaticResource IconPalette}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" Width="14" Height="14" Stretch="Uniform"/>
                                 </ToggleButton>
-                                <ToggleButton x:Name="ToolCrop" Style="{StaticResource ToolToggleButton}" ToolTip="Cắt khung hình (Sắp ra mắt)" Click="ToolButton_Click">
+                                <ToggleButton x:Name="ToolCrop" Style="{StaticResource ToolToggleButton}" ToolTip="Cắt khung hình &amp; đổi tỉ lệ (Crop)" Click="ToolCrop_Click">
                                     <Path Data="{StaticResource IconCrop}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" Width="14" Height="14" Stretch="Uniform"/>
                                 </ToggleButton>
                             </StackPanel>
@@ -860,10 +860,76 @@
                                             </StackPanel>
                                         </Grid>
 
+                                        <!-- Màn đen hiệu ứng Fade In / Fade Out xem trước theo thời gian thực -->
+                                        <Border x:Name="ClipFadeVeil"
+                                                Background="#000000"
+                                                Opacity="0"
+                                                Visibility="Collapsed"
+                                                IsHitTestVisible="False"/>
+
                                         <!-- Canvas lớp phủ tương tác (Background={x:Null} để chuột đi xuyên xuống video) -->
                                         <Canvas x:Name="VideoOverlayCanvas"
                                                 Background="{x:Null}"
                                                 Visibility="Collapsed">
+                                            <!-- 4 mảng che tối vùng ngoài khung Crop (vẫn giữ hiển thị khi thoát tay nắm để xem trước đúng tỉ lệ) -->
+                                            <Border x:Name="CropMaskTop" Background="#C407070A" Visibility="Collapsed" IsHitTestVisible="False"/>
+                                            <Border x:Name="CropMaskBottom" Background="#C407070A" Visibility="Collapsed" IsHitTestVisible="False"/>
+                                            <Border x:Name="CropMaskLeft" Background="#C407070A" Visibility="Collapsed" IsHitTestVisible="False"/>
+                                            <Border x:Name="CropMaskRight" Background="#C407070A" Visibility="Collapsed" IsHitTestVisible="False"/>
+
+                                            <!-- Khung tương tác Cắt khung hình (Crop) -->
+                                            <Border x:Name="CropBoxVisual"
+                                                    Width="360" Height="220"
+                                                    BorderBrush="#E5B84B"
+                                                    BorderThickness="1.8"
+                                                    Background="#08E5B84B"
+                                                    Visibility="Collapsed">
+                                                <Grid>
+                                                    <!-- Lưới bố cục 1/3 (Rule of Thirds) -->
+                                                    <Grid IsHitTestVisible="False">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="*"/>
+                                                            <RowDefinition Height="*"/>
+                                                            <RowDefinition Height="*"/>
+                                                        </Grid.RowDefinitions>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="1" BorderBrush="#36FFFFFF" BorderThickness="1,0,1,0"/>
+                                                        <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" BorderBrush="#36FFFFFF" BorderThickness="0,1,0,1"/>
+                                                    </Grid>
+
+                                                    <!-- Kéo di chuyển toàn khung Crop -->
+                                                    <Thumb x:Name="CropDragThumb" Background="Transparent" Cursor="SizeAll" DragStarted="CropThumb_DragStarted" DragDelta="CropDragThumb_DragDelta">
+                                                        <Thumb.Template>
+                                                            <ControlTemplate TargetType="Thumb">
+                                                                <Border Background="Transparent">
+                                                                    <Border Background="#CC121216" BorderBrush="#55E5B84B" BorderThickness="1" CornerRadius="4" Padding="7,2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                        <TextBlock x:Name="TxtCropBadge" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontSize="10.5" FontWeight="SemiBold" Foreground="#F5D06B"/>
+                                                                    </Border>
+                                                                </Border>
+                                                            </ControlTemplate>
+                                                        </Thumb.Template>
+                                                    </Thumb>
+
+                                                    <!-- 4 tay nắm góc co giãn khung Crop -->
+                                                    <Thumb x:Name="CropResizeNW" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0" Cursor="SizeNWSE" DragStarted="CropThumb_DragStarted" DragDelta="CropResizeNW_DragDelta">
+                                                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#E5B84B" CornerRadius="2"/></ControlTemplate></Thumb.Template>
+                                                    </Thumb>
+                                                    <Thumb x:Name="CropResizeNE" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0" Cursor="SizeNESW" DragStarted="CropThumb_DragStarted" DragDelta="CropResizeNE_DragDelta">
+                                                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#E5B84B" CornerRadius="2"/></ControlTemplate></Thumb.Template>
+                                                    </Thumb>
+                                                    <Thumb x:Name="CropResizeSW" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-2,0,0,-2" Cursor="SizeNESW" DragStarted="CropThumb_DragStarted" DragDelta="CropResizeSW_DragDelta">
+                                                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#E5B84B" CornerRadius="2"/></ControlTemplate></Thumb.Template>
+                                                    </Thumb>
+                                                    <Thumb x:Name="CropResizeSE" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-2,-2" Cursor="SizeNWSE" DragStarted="CropThumb_DragStarted" DragDelta="CropResizeSE_DragDelta">
+                                                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#E5B84B" CornerRadius="2"/></ControlTemplate></Thumb.Template>
+                                                    </Thumb>
+                                                </Grid>
+                                            </Border>
+
                                             <Border x:Name="BlurBoxVisual"
                                                     Width="320" Height="56"
                                                     Background="#55EA580C"
@@ -891,6 +957,29 @@
                                                 </Grid>
                                             </Border>
                                         </Canvas>
+
+                                        <!-- Thanh nổi chọn nhanh tỉ lệ Crop ở mép trên sân khấu -->
+                                        <Border x:Name="PanelCropPresetBar"
+                                                Visibility="Collapsed"
+                                                VerticalAlignment="Top"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,10,0,0"
+                                                Background="#EE15151B"
+                                                BorderBrush="#4E4222"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="7,5">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Tỉ lệ Crop:" FontSize="11" FontWeight="SemiBold" Foreground="#E5B84B" VerticalAlignment="Center" Margin="2,0,7,0"/>
+                                                <Button x:Name="BtnCropFree" Content="Tự do" Tag="Free" Padding="8,3" FontSize="11" Margin="0,0,4,0" Click="BtnCropPreset_Click"/>
+                                                <Button x:Name="BtnCrop9x16" Content="9:16 Dọc" Tag="9:16" Padding="8,3" FontSize="11" Margin="0,0,4,0" Click="BtnCropPreset_Click"/>
+                                                <Button x:Name="BtnCrop16x9" Content="16:9 Ngang" Tag="16:9" Padding="8,3" FontSize="11" Margin="0,0,4,0" Click="BtnCropPreset_Click"/>
+                                                <Button x:Name="BtnCrop1x1" Content="1:1 Vuông" Tag="1:1" Padding="8,3" FontSize="11" Margin="0,0,4,0" Click="BtnCropPreset_Click"/>
+                                                <Button x:Name="BtnCrop4x3" Content="4:3" Tag="4:3" Padding="8,3" FontSize="11" Margin="0,0,8,0" Click="BtnCropPreset_Click"/>
+                                                <Button Content="↺ Bỏ Crop" Padding="8,3" FontSize="11" Margin="0,0,5,0" Foreground="#FCA5A5" Click="BtnCropReset_Click"/>
+                                                <Button Content="✓ Xong" Padding="9,3" FontSize="11" FontWeight="Bold" Background="#E5B84B" Foreground="#121214" BorderBrush="#E5B84B" Click="BtnCropDone_Click"/>
+                                            </StackPanel>
+                                        </Border>
 
                                         <!-- Lớp phủ phụ đề xem trước Live -->
                                         <Border x:Name="LiveSubContainer"
@@ -1501,9 +1590,52 @@
                                 <Button Style="{StaticResource ShortcutChipBtn}" ToolTip="Lật ngang đoạn video (Phím F)" Click="BtnTimelineFlipH_Click">
                                     <TextBlock><Run Text="F" Foreground="#E5B84B" FontWeight="Bold"/><Run Text=" Lật"/></TextBlock>
                                 </Button>
+                                <Button x:Name="BtnQuickClipVolFade" Style="{StaticResource ShortcutChipBtn}" ToolTip="Chỉnh Âm lượng riêng (0–200%) và hiệu ứng Fade In / Fade Out cho đoạn clip đang chọn" Click="BtnQuickClipVolFade_Click">
+                                    <TextBlock x:Name="TxtQuickClipVolFade" Text="🎚 100%" Foreground="#67E8F9" FontWeight="SemiBold"/>
+                                </Button>
                                 <Button x:Name="BtnQuickClipMute" Style="{StaticResource ShortcutChipBtn}" ToolTip="Tắt/bật tiếng riêng đoạn video (Phím M)" Click="BtnQuickClipMute_Click">
                                     <TextBlock x:Name="TxtQuickClipMute" Text="M Tiếng"/>
                                 </Button>
+
+                                <!-- Popover chỉnh mượt Âm lượng riêng & Fade In/Out của Clip đang chọn -->
+                                <Popup x:Name="PopupClipAudioFade"
+                                       PlacementTarget="{Binding ElementName=BtnQuickClipVolFade}"
+                                       Placement="Top"
+                                       StaysOpen="False"
+                                       AllowsTransparency="True"
+                                       VerticalOffset="-6">
+                                    <Border Width="264"
+                                            Background="#17171D"
+                                            BorderBrush="#4E4222"
+                                            BorderThickness="1"
+                                            CornerRadius="9"
+                                            Padding="12,10">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock x:Name="TxtPopupClipTitle" Text="ÂM LƯỢNG &amp; FADE CLIP #1" FontSize="10.5" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
+                                                <Button Content="Đặt lại" DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="7,2" FontSize="10.5" Click="BtnResetClipVolFade_Click"/>
+                                            </DockPanel>
+
+                                            <DockPanel Margin="0,0,0,2">
+                                                <TextBlock Text="Âm lượng đoạn clip:" FontSize="11" Foreground="#C4C4CC"/>
+                                                <TextBlock x:Name="TxtClipVolPopupVal" Text="100%" HorizontalAlignment="Right" FontSize="11" FontWeight="SemiBold" Foreground="#E5B84B"/>
+                                            </DockPanel>
+                                            <Slider x:Name="SliderClipVolume" Minimum="0" Maximum="2.0" Value="1.0" TickFrequency="0.05" Margin="0,0,0,9" ValueChanged="SliderClipVolFade_ValueChanged"/>
+
+                                            <DockPanel Margin="0,0,0,2">
+                                                <TextBlock Text="Rõ dần đầu clip (Fade In):" FontSize="11" Foreground="#C4C4CC"/>
+                                                <TextBlock x:Name="TxtClipFadeInVal" Text="0.0s" HorizontalAlignment="Right" FontSize="11" Foreground="#67E8F9"/>
+                                            </DockPanel>
+                                            <Slider x:Name="SliderClipFadeIn" Minimum="0" Maximum="3.0" Value="0" TickFrequency="0.1" Margin="0,0,0,9" ValueChanged="SliderClipVolFade_ValueChanged"/>
+
+                                            <DockPanel Margin="0,0,0,2">
+                                                <TextBlock Text="Mờ dần cuối clip (Fade Out):" FontSize="11" Foreground="#C4C4CC"/>
+                                                <TextBlock x:Name="TxtClipFadeOutVal" Text="0.0s" HorizontalAlignment="Right" FontSize="11" Foreground="#67E8F9"/>
+                                            </DockPanel>
+                                            <Slider x:Name="SliderClipFadeOut" Minimum="0" Maximum="3.0" Value="0" TickFrequency="0.1" ValueChanged="SliderClipVolFade_ValueChanged"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Popup>
                             </StackPanel>
                         </StackPanel>
                     </DockPanel>

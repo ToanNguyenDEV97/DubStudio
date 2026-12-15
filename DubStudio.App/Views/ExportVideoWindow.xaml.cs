@@ -42,10 +42,17 @@ public partial class ExportVideoWindow : Window
         ChkExportSrt.IsEnabled = project.Segments.Count > 0;
         ChkApplyBlur.IsChecked = project.BlurEnabled;
         ChkApplyBlur.IsEnabled = project.BlurEnabled;
+        bool hasCrop = project.Crop?.HasEffectiveCrop == true;
+        ChkApplyCrop.IsChecked = hasCrop;
+        ChkApplyCrop.IsEnabled = hasCrop;
 
+        var (effW, effH) = project.GetEffectiveVideoDimensions();
         int clipCount = Math.Max(1, project.VideoClips.Count);
+        string dimSummary = hasCrop
+            ? $"{project.VideoWidth}×{project.VideoHeight} (Crop → {effW}×{effH})"
+            : $"{project.VideoWidth}×{project.VideoHeight}";
         TxtProjectSummary.Text =
-            $"{project.VideoWidth}×{project.VideoHeight} · {project.VideoFps:0.##} fps · {clipCount} đoạn video · {project.Segments.Count} câu phụ đề";
+            $"{dimSummary} · {project.VideoFps:0.##} fps · {clipCount} đoạn video · {project.Segments.Count} câu phụ đề";
 
         UpdateEstimatePreview();
     }
@@ -57,6 +64,12 @@ public partial class ExportVideoWindow : Window
         int.TryParse(GetSelectedTag(combo, fallback.ToString()), out var val) ? val : fallback;
 
     private void ExportParam_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        UpdateEstimatePreview();
+    }
+
+    private void CropToggle_Changed(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
         UpdateEstimatePreview();
@@ -84,8 +97,12 @@ public partial class ExportVideoWindow : Window
 
     private (int OutW, int OutH) ComputeOutputDimensions(int targetShortSide)
     {
-        int srcW = Math.Max(2, _project.VideoWidth);
-        int srcH = Math.Max(2, _project.VideoHeight);
+        bool useCrop = ChkApplyCrop?.IsChecked == true && _project.Crop?.HasEffectiveCrop == true;
+        var (baseW, baseH) = useCrop
+            ? _project.GetEffectiveVideoDimensions()
+            : (Math.Max(2, _project.VideoWidth), Math.Max(2, _project.VideoHeight));
+        int srcW = Math.Max(2, baseW);
+        int srcH = Math.Max(2, baseH);
         if (targetShortSide <= 0) return (srcW, srcH);
 
         bool isPortrait = srcH > srcW;
@@ -181,6 +198,7 @@ public partial class ExportVideoWindow : Window
             BurnSubtitles = ChkBurnSub.IsChecked == true,
             ExportSrt = ChkExportSrt.IsChecked == true,
             ApplyBlurBox = ChkApplyBlur.IsChecked == true,
+            ApplyCrop = ChkApplyCrop.IsChecked == true,
             OpenFolderAfterExport = ChkOpenFolder.IsChecked == true
         };
 

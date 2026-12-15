@@ -27,9 +27,18 @@
   <ItemGroup>
     <PackageReference Include="FlyleafLib" Version="3.9.4" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="Exists('FFmpeg')">
     <None Include="FFmpeg\*.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <None Include="FFmpeg\ffmpeg.exe" Condition="Exists('FFmpeg\ffmpeg.exe')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <None Include="FFmpeg\ffprobe.exe" Condition="Exists('FFmpeg\ffprobe.exe')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
   </ItemGroup>
 </Project>

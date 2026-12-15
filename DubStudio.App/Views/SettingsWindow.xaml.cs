@@ -1,9 +1,10 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using DubStudio.App.Audio;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
 using DubStudio.Engines.Providers;
@@ -19,7 +20,7 @@ public partial class SettingsWindow : Window
     private readonly string? _activeWorkspaceDir;
     private readonly ObservableCollection<WhisperModelRow> _modelRows = new();
     private CancellationTokenSource? _downloadCts;
-    private readonly MediaPlayer _ttsPreviewPlayer = new();
+    private readonly FlyleafAudioPlayer _ttsPreviewPlayer = new();
 
     public SettingsWindow(
         AppConfig currentConfig,
@@ -35,6 +36,7 @@ public partial class SettingsWindow : Window
         {
             _downloadCts?.Cancel();
             StopTtsPreview();
+            _ttsPreviewPlayer.Dispose();
         };
 
         LoadGeneralTab();
@@ -122,6 +124,10 @@ public partial class SettingsWindow : Window
         var bundled = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe");
         if (File.Exists(bundled))
             return $"✓ FFmpeg tích hợp sẵn sàng ({bundled})";
+
+        var sharedBundled = Path.Combine(AppContext.BaseDirectory, "FFmpeg", "ffmpeg.exe");
+        if (File.Exists(sharedBundled))
+            return $"✓ FFmpeg dùng chung sẵn sàng ({sharedBundled})";
 
         var localData = Path.Combine(_workspaceService.AppDataRoot, "ffmpeg", "bin", "ffmpeg.exe");
         if (File.Exists(localData))
@@ -248,12 +254,7 @@ public partial class SettingsWindow : Window
 
     private void StopTtsPreview()
     {
-        try
-        {
-            _ttsPreviewPlayer.Stop();
-            _ttsPreviewPlayer.Close();
-        }
-        catch { }
+        _ttsPreviewPlayer.Stop();
     }
 
     private void BtnStopTestTts_Click(object sender, RoutedEventArgs e)
@@ -289,8 +290,7 @@ public partial class SettingsWindow : Window
             const string sampleText = "Xin chào, đây là giọng đọc thử nghiệm từ máy chủ Local TTS trên DubStudio.";
             await LocalTtsClient.SynthesizeToFileAsync(probeConfig, sampleText, probeConfig.LocalTtsVoice, tempAudio);
 
-            _ttsPreviewPlayer.Open(new Uri(tempAudio));
-            _ttsPreviewPlayer.Play();
+            _ttsPreviewPlayer.PlayFile(tempAudio);
 
             var kb = Math.Round(new FileInfo(tempAudio).Length / 1024.0, 1);
             TxtLocalTtsTestStatus.Text = $"✓ Kết nối thành công ({kb} KB) — đang phát thử!";
@@ -332,8 +332,7 @@ public partial class SettingsWindow : Window
                 "Phạm Tuyên",
                 tempWav);
 
-            _ttsPreviewPlayer.Open(new Uri(tempWav));
-            _ttsPreviewPlayer.Play();
+            _ttsPreviewPlayer.PlayFile(tempWav);
 
             var kb = Math.Round(new FileInfo(tempWav).Length / 1024.0, 1);
             TxtVieNeuQuickStatus.Text = $"✓ Thành công ({kb} KB) — đang phát thử!";
@@ -726,7 +725,7 @@ public partial class SettingsWindow : Window
         {
             var progress = new Progress<string>(msg => TxtDownloadStatus.Text = msg);
             await PaddleOcrSubtitleExtractor.EnsureModelDownloadedAsync(
-                _workspaceService.ModelsDir, "ChineseV4", progress, _downloadCts.Token);
+                _workspaceService.ModelsDir, "ChineseV5", progress, _downloadCts.Token);
             PbModelDownload.Value = 100;
             RefreshOcrModelStatus();
             RefreshStorageStats();

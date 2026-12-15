@@ -198,7 +198,8 @@
                         <UniformGrid Columns="2">
                             <CheckBox x:Name="ChkBurnSub" Content="Đóng phụ đề cứng vào video (.ass)" IsChecked="True" Margin="0,0,0,6"/>
                             <CheckBox x:Name="ChkExportSrt" Content="Xuất kèm tệp phụ đề rời (.srt)" IsChecked="True" Margin="0,0,0,6"/>
-                            <CheckBox x:Name="ChkApplyBlur" Content="Áp dụng khung làm mờ (Mosaic)" IsChecked="True"/>
+                            <CheckBox x:Name="ChkApplyBlur" Content="Áp dụng khung làm mờ (Mosaic)" IsChecked="True" Margin="0,0,0,6"/>
+                            <CheckBox x:Name="ChkApplyCrop" Content="Áp dụng khung cắt tỉ lệ (Crop)" IsChecked="True" Margin="0,0,0,6" Checked="CropToggle_Changed" Unchecked="CropToggle_Changed"/>
                             <CheckBox x:Name="ChkOpenFolder" Content="Mở thư mục sau khi xuất xong" IsChecked="True"/>
                         </UniformGrid>
                     </StackPanel>

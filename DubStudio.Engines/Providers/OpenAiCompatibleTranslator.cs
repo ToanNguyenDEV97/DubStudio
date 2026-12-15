@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Headers;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,6 +22,7 @@ public class OpenAiCompatibleTranslator : IContextTranslator
     private int _activeModelIndex;
 
     public string ProviderName => $"OpenAI-Compatible ({_models[_activeModelIndex]})";
+    public bool IsLocalOllamaEndpoint => _baseUrl.Contains("11434", StringComparison.OrdinalIgnoreCase);
 
     private const string SystemInstruction = """
         Bạn là biên dịch viên kịch bản lồng tiếng phim và video chuyên nghiệp sang tiếng Việt.

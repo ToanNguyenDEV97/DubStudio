@@ -7,7 +7,7 @@ public class AppConfig
     public double OcrFrameRate { get; set; } = 2.5;
     public bool EnableVocalSeparation { get; set; } = false;
     // --- Cấu hình Dịch thuật (LLM) ---
-    /// <summary>Gemini | OpenAiCompatible</summary>
+    /// <summary>FreeWeb | Gemini | OpenAiCompatible</summary>
     public string TranslatorProviderType { get; set; } = "Gemini";
 
     /// <summary>Bật để gửi 5 khung hình video giúp AI nhận diện bối cảnh &amp; giới tính nhân vật.</summary>
@@ -19,7 +19,7 @@ public class AppConfig
     // Gemini API (hỗ trợ nhiều API Key, mỗi dòng 1 key)
     public string GeminiApiKey { get; set; } = string.Empty;
     public string GeminiModel { get; set; } = "gemini-3.5-flash-lite";
-    public string GeminiFallbackModels { get; set; } = "gemini-2.5-flash-lite, gemini-2.0-flash";
+    public string GeminiFallbackModels { get; set; } = "gemini-3.8-flash, gemini-2.5-flash-lite";
 
     // OpenAI-Compatible API (hỗ trợ nhiều API Key, mỗi dòng 1 key)
     public string OpenAiBaseUrl { get; set; } = "https://api.openai.com/v1";
@@ -32,7 +32,7 @@ public class AppConfig
     public string WhisperModel { get; set; } = "Small";
 
     // --- Cấu hình Tạo giọng đọc (TTS) ---
-    /// <summary>EdgeCli | LocalHttp</summary>
+    /// <summary>EdgeCli | LocalHttp | VieNeuSidecar</summary>
     public string TtsProviderType { get; set; } = "EdgeCli";
     public string LocalTtsEndpoint { get; set; } = "http://127.0.0.1:8000/v1/audio/speech";
     public string LocalTtsApiKey { get; set; } = string.Empty;
@@ -191,7 +191,7 @@ public class AppConfig
             Protocol = "Gemini",
             BaseUrl = "https://generativelanguage.googleapis.com/v1beta",
             Model = "gemini-3.5-flash-lite",
-            FallbackModels = "gemini-3.8-flash",
+            FallbackModels = "gemini-3.8-flash, gemini-2.5-flash-lite",
             SupportsVision = true,
             RequiresKey = true,
             HelpNote = "Hỗ trợ đọc 5 khung hình lập Hồ sơ phim. Dán nhiều key (mỗi dòng 1 key) để tự xoay vòng khi gặp 429.",

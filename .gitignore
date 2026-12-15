@@ -1,4 +1,4 @@
-﻿# Build & NuGet (.NET / WPF)
+# Build & NuGet (.NET / WPF)
 [Bb]in/
 [Oo]bj/
 *.user
@@ -31,3 +31,5 @@ Thumbs.db
 
 # Bundled FFmpeg binaries (không đẩy lên GitHub)
 DubStudio.App/tools/ffmpeg/*.exe
+DubStudio.App/FFmpeg/*.dll
+DubStudio.App/FFmpeg/*.exe

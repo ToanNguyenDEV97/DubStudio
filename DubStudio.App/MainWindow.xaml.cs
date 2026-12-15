@@ -7,6 +7,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using DubStudio.App.Audio;
 using DubStudio.App.Views;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
@@ -23,11 +24,10 @@ namespace DubStudio.App;
 public partial class MainWindow : Window
 {
     private readonly WorkspaceService _workspaceService = new();
-    private readonly System.Windows.Media.MediaPlayer _audioPreviewPlayer = new();
-    private readonly System.Windows.Media.MediaPlayer _liveDubPlayer = new();
+    private readonly FlyleafAudioPlayer _audioPreviewPlayer = new();
+    private readonly FlyleafAudioPlayer _liveDubPlayer = new();
     private int _activeLiveDubSegmentId = -1;
     private bool _liveDubEnded;
-    private double _pendingLiveDubSeekSec;
     private bool _dubTrackMuted;
     private int _lastAppliedOrigVol = -1;
     private readonly DispatcherTimer _playbackTimer;
@@ -58,6 +58,9 @@ public partial class MainWindow : Window
     private readonly Stack<string> _undoStack = new();
     private readonly Stack<string> _redoStack = new();
     private bool _syncingQuickAi;
+    private bool _isEditingCrop;
+    private bool _syncingClipAudioPopup;
+    private bool _clipAudioPopupPushedUndo;
     
 
     public MainWindow()
@@ -74,22 +77,13 @@ public partial class MainWindow : Window
         _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         _playbackTimer.Tick += PlaybackTimer_Tick;
 
-        _liveDubPlayer.MediaOpened += (_, _) =>
-        {
-            if (_pendingLiveDubSeekSec > 0.05 && _liveDubPlayer.NaturalDuration.HasTimeSpan)
-            {
-                double maxPos = Math.Max(0, _liveDubPlayer.NaturalDuration.TimeSpan.TotalSeconds - 0.05);
-                _liveDubPlayer.Position = TimeSpan.FromSeconds(Math.Min(_pendingLiveDubSeekSec, maxPos));
-            }
-            _pendingLiveDubSeekSec = 0;
-        };
-        _liveDubPlayer.MediaEnded += (_, _) => _liveDubEnded = true;
+        _liveDubPlayer.PlaybackEnded += (_, _) => _liveDubEnded = true;
         _audioPreviewPlayer.Volume = 1.0;
-        _audioPreviewPlayer.MediaFailed += (_, e) =>
-            Dispatcher.BeginInvoke(() => MessageBox.Show($"Lỗi phát audio: {e.ErrorException?.Message}"));
+        _audioPreviewPlayer.MediaFailed += (_, err) =>
+            Dispatcher.BeginInvoke(() => MessageBox.Show($"Lỗi phát audio: {err}"));
 
-        _liveDubPlayer.MediaFailed += (_, e) =>
-            Dispatcher.BeginInvoke(() => TxtMiniStatus.Text = $"•  Lỗi phát thuyết minh: {e.ErrorException?.Message}");
+        _liveDubPlayer.MediaFailed += (_, err) =>
+            Dispatcher.BeginInvoke(() => TxtMiniStatus.Text = $"•  Lỗi phát thuyết minh: {err}");
 
         TimelineCtrl.SeekRequested += TimelineCtrl_SeekRequested;
         TimelineCtrl.SegmentSelected += TimelineCtrl_SegmentSelected;
@@ -201,6 +195,10 @@ public partial class MainWindow : Window
             {
                 Keyboard.ClearFocus();
                 FocusManager.SetFocusedElement(this, this);
+            }
+            else if (_isEditingCrop)
+            {
+                SetCropEditMode(false);
             }
             else if (TimelineCtrl.IsRazorMode)
             {
@@ -499,11 +497,19 @@ public partial class MainWindow : Window
 
             TxtVideoFileName.Text = Path.GetFileName(_currentProject.SourceVideo);
             TxtVideoDurHeader.Text = TimeSpan.FromSeconds(_currentProject.VideoDuration).ToString(@"mm\:ss");
-            TxtVideoSpecsHeader.Text = $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
+            RefreshVideoSpecsHeader();
 
             BindSegmentsToUi(reloadTimelineCache: true);
             UpdateTimecodeDisplay(0);
+            SetCropEditMode(false);
             SyncBlurBoxVisualFromProject();
+            SyncCropVisualFromProject();
+            SyncActiveClipVisualEffects(0, FindClipAtTimeline(0));
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                SyncBlurBoxVisualFromProject();
+                SyncCropVisualFromProject();
+            });
             _ = Task.Run(() => WhisperNetTranscriber.WarmUpAsync(_workspaceService.ModelsDir, _config.WhisperModel));
         }
         catch (Exception ex)
@@ -563,6 +569,16 @@ public partial class MainWindow : Window
         VideoInteractionLayer.Visibility = Visibility.Collapsed;
         LiveSubContainer.Visibility = Visibility.Collapsed;
         BlurBoxVisual.Visibility = Visibility.Collapsed;
+        CropBoxVisual.Visibility = Visibility.Collapsed;
+        PanelCropPresetBar.Visibility = Visibility.Collapsed;
+        ClipFadeVeil.Visibility = Visibility.Collapsed;
+        HideCropMasks();
+        _isEditingCrop = false;
+        ToolCrop.IsChecked = false;
+        if (_flyleafPlayer != null)
+        {
+            try { _flyleafPlayer.HFlip = false; } catch { }
+        }
 
         EmptyVideoState.Visibility = Visibility.Visible;
         BtnHeaderImportEmpty.Visibility = Visibility.Visible;
@@ -590,8 +606,8 @@ public partial class MainWindow : Window
         {
             var srcLang = GetSelectedSourceLang();
             string ocrModelLang = string.Equals(srcLang, "en", StringComparison.OrdinalIgnoreCase)
-                ? "EnglishV4"
-                : "ChineseV4";
+                ? "EnglishV5"
+                : "ChineseV5";
 
             double fps = ChkOcrEveryFrame.IsChecked == true
                 ? 8.0
@@ -841,15 +857,15 @@ public partial class MainWindow : Window
             await RunStep1RecognitionAsync(progress);
             BindSegmentsToUi();
 
+            if (string.Equals(_config.GetActiveTranslatorProfile().Id, "ollama", StringComparison.OrdinalIgnoreCase))
+                await OllamaLocalManager.EnsureServerRunningAsync(progress);
+
             await _pipeline.TranslateAsync(_currentProject, onlyMissing: false, progress);
             SyncFilmProfileFromProject();
             RefreshAllCounters();
 
             // Phân giọng (1 giọng hoặc Đa giọng) trước khi chạy TTS
             AssignVoicesForProject(voiceId, onlyEmptyVoice: false);
-
-            if (string.Equals(_config.GetActiveTranslatorProfile().Id, "ollama", StringComparison.OrdinalIgnoreCase))
-                await OllamaLocalManager.EnsureServerRunningAsync(CreateProgress());
 
             await _pipeline.SynthesizeAllAsync(_currentProject, onlyMissing: false, _maxDubSpeed, progress);
             if (_config.AutoShortenOverflowAfterTts && _currentProject.Segments.Any(s => s.Status == "overflow"))
@@ -1306,6 +1322,11 @@ public partial class MainWindow : Window
             ToolSelect.IsChecked = false;
             VideoInteractionLayer.Cursor = Cursors.Hand;
         }
+        else if (sender is ToggleButton comingSoonBtn)
+        {
+            comingSoonBtn.IsChecked = false;
+            TxtMiniStatus.Text = "•  Công cụ này sẽ có trong bản cập nhật tới (hiện đã hỗ trợ Con trỏ, Kéo khung, Phụ đề và Mosaic)";
+        }
     }
 
     private void BtnVideoZoomIn_Click(object sender, RoutedEventArgs e) =>
@@ -1389,7 +1410,11 @@ public partial class MainWindow : Window
 
     private void ToggleBlurOverlay(bool enabled)
     {
-        if (enabled) ResetVideoViewport();
+        if (enabled)
+        {
+            if (_isEditingCrop) SetCropEditMode(false);
+            ResetVideoViewport();
+        }
         ToolMosaic.IsChecked = enabled;
         if (_currentProject != null)
         {
@@ -1400,6 +1425,383 @@ public partial class MainWindow : Window
         SyncBlurBoxVisualFromProject();
     }
 
+    private void RefreshVideoSpecsHeader()
+    {
+        if (_currentProject == null || TxtVideoSpecsHeader == null) return;
+        if (_currentProject.Crop?.HasEffectiveCrop == true)
+        {
+            var (cw, ch) = _currentProject.GetEffectiveVideoDimensions();
+            TxtVideoSpecsHeader.Text =
+                $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} → Crop {cw}×{ch} · {_currentProject.VideoFps:0.##} fps";
+        }
+        else
+        {
+            TxtVideoSpecsHeader.Text =
+                $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
+        }
+    }
+
+    private void ToolCrop_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentProject == null || !_hasVideoLoaded)
+        {
+            ToolCrop.IsChecked = false;
+            MessageBox.Show("Hãy nhập video trước khi cắt khung hình (Crop).");
+            return;
+        }
+        SetCropEditMode(ToolCrop.IsChecked == true);
+    }
+
+    private void SetCropEditMode(bool editing)
+    {
+        if (_currentProject == null || !_hasVideoLoaded)
+            editing = false;
+
+        _isEditingCrop = editing;
+        ToolCrop.IsChecked = editing;
+        PanelCropPresetBar.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+
+        if (editing && _currentProject != null)
+        {
+            ResetVideoViewport();
+            _currentProject.Crop ??= new VideoCropConfig();
+            if (!_currentProject.Crop.IsEnabled)
+            {
+                PushUndoSnapshot();
+                _currentProject.Crop.IsEnabled = true;
+                if (_currentProject.Crop.Width >= 0.995 && _currentProject.Crop.Height >= 0.995)
+                {
+                    _currentProject.Crop.X = 0.08;
+                    _currentProject.Crop.Y = 0.08;
+                    _currentProject.Crop.Width = 0.84;
+                    _currentProject.Crop.Height = 0.84;
+                    _currentProject.Crop.AspectPreset = "Free";
+                }
+                _workspaceService.SaveProject(_currentProject);
+            }
+            TxtMiniStatus.Text = "•  Chế độ Crop: kéo khung vàng hoặc chọn tỉ lệ 9:16 / 16:9 / 1:1 · bấm Esc hoặc '✓ Xong' để hoàn tất";
+        }
+
+        UpdateCropPresetButtonStyles();
+        SyncCropVisualFromProject();
+        RefreshVideoSpecsHeader();
+    }
+
+    private void HideCropMasks()
+    {
+        CropMaskTop.Visibility = Visibility.Collapsed;
+        CropMaskBottom.Visibility = Visibility.Collapsed;
+        CropMaskLeft.Visibility = Visibility.Collapsed;
+        CropMaskRight.Visibility = Visibility.Collapsed;
+    }
+
+    private static double? TryGetCropPresetRatio(string? preset) => preset switch
+    {
+        "9:16" => 9.0 / 16.0,
+        "16:9" => 16.0 / 9.0,
+        "1:1" => 1.0,
+        "4:3" => 4.0 / 3.0,
+        _ => null
+    };
+
+    private void UpdateCropPresetButtonStyles()
+    {
+        string active = _currentProject?.Crop?.AspectPreset ?? "Free";
+        foreach (var btn in new[] { BtnCropFree, BtnCrop9x16, BtnCrop16x9, BtnCrop1x1, BtnCrop4x3 })
+        {
+            if (btn == null) continue;
+            bool selected = string.Equals(btn.Tag?.ToString(), active, StringComparison.OrdinalIgnoreCase);
+            btn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(selected ? "#E5B84B" : "#2E2E37"));
+            btn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(selected ? "#F5D06B" : "#E4E4E7"));
+            btn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(selected ? "#2D2514" : "#202026"));
+        }
+    }
+
+    private void SyncCropVisualFromProject()
+    {
+        if (_currentProject == null || _currentProject.Crop == null || _compareOriginal)
+        {
+            CropBoxVisual.Visibility = Visibility.Collapsed;
+            HideCropMasks();
+            return;
+        }
+
+        var crop = _currentProject.Crop;
+        bool showMasks = crop.IsEnabled && (_isEditingCrop || crop.HasEffectiveCrop);
+        if (!showMasks)
+        {
+            CropBoxVisual.Visibility = Visibility.Collapsed;
+            HideCropMasks();
+            return;
+        }
+
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 40) return;
+
+        double minSide = Math.Min(44, Math.Min(vp.Width, vp.Height) * 0.5);
+        double w = Math.Clamp(crop.Width * vp.Width, minSide, vp.Width);
+        double h = Math.Clamp(crop.Height * vp.Height, minSide, vp.Height);
+        double left = Math.Clamp(vp.X + crop.X * vp.Width, vp.X, vp.Right - w);
+        double top = Math.Clamp(vp.Y + crop.Y * vp.Height, vp.Y, vp.Bottom - h);
+
+        CropBoxVisual.Width = w;
+        CropBoxVisual.Height = h;
+        Canvas.SetLeft(CropBoxVisual, left);
+        Canvas.SetTop(CropBoxVisual, top);
+        CropBoxVisual.Visibility = _isEditingCrop ? Visibility.Visible : Visibility.Collapsed;
+
+        var (effW, effH) = _currentProject.GetEffectiveVideoDimensions();
+        string ratioTag = string.Equals(crop.AspectPreset, "Free", StringComparison.OrdinalIgnoreCase)
+            ? "Tự do"
+            : crop.AspectPreset;
+        CropDragThumb.Tag = $"Crop {effW}×{effH} ({ratioTag})";
+
+        UpdateCropMasksGeometry(vp, left, top, w, h);
+    }
+
+    private void UpdateCropMasksGeometry(Rect vp, double cropLeft, double cropTop, double cropW, double cropH)
+    {
+        double cropRight = cropLeft + cropW;
+        double cropBottom = cropTop + cropH;
+
+        // Top mask
+        CropMaskTop.Width = Math.Max(0, vp.Width);
+        CropMaskTop.Height = Math.Max(0, cropTop - vp.Y);
+        Canvas.SetLeft(CropMaskTop, vp.X);
+        Canvas.SetTop(CropMaskTop, vp.Y);
+        CropMaskTop.Visibility = CropMaskTop.Height > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Bottom mask
+        CropMaskBottom.Width = Math.Max(0, vp.Width);
+        CropMaskBottom.Height = Math.Max(0, vp.Bottom - cropBottom);
+        Canvas.SetLeft(CropMaskBottom, vp.X);
+        Canvas.SetTop(CropMaskBottom, cropBottom);
+        CropMaskBottom.Visibility = CropMaskBottom.Height > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Left mask (between top & bottom)
+        CropMaskLeft.Width = Math.Max(0, cropLeft - vp.X);
+        CropMaskLeft.Height = Math.Max(0, cropH);
+        Canvas.SetLeft(CropMaskLeft, vp.X);
+        Canvas.SetTop(CropMaskLeft, cropTop);
+        CropMaskLeft.Visibility = CropMaskLeft.Width > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Right mask (between top & bottom)
+        CropMaskRight.Width = Math.Max(0, vp.Right - cropRight);
+        CropMaskRight.Height = Math.Max(0, cropH);
+        Canvas.SetLeft(CropMaskRight, cropRight);
+        Canvas.SetTop(CropMaskRight, cropTop);
+        CropMaskRight.Visibility = CropMaskRight.Width > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SaveCropVisualToProject()
+    {
+        if (_currentProject == null) return;
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 40) return;
+
+        _currentProject.Crop ??= new VideoCropConfig();
+        double left = Canvas.GetLeft(CropBoxVisual);
+        double top = Canvas.GetTop(CropBoxVisual);
+        double w = CropBoxVisual.Width;
+        double h = CropBoxVisual.Height;
+
+        double normX = Math.Clamp((left - vp.X) / vp.Width, 0, 0.96);
+        double normY = Math.Clamp((top - vp.Y) / vp.Height, 0, 0.96);
+        double normW = Math.Clamp(w / vp.Width, 0.04, 1.0 - normX);
+        double normH = Math.Clamp(h / vp.Height, 0.04, 1.0 - normY);
+
+        _currentProject.Crop.IsEnabled = true;
+        _currentProject.Crop.X = Math.Round(normX, 4);
+        _currentProject.Crop.Y = Math.Round(normY, 4);
+        _currentProject.Crop.Width = Math.Round(normW, 4);
+        _currentProject.Crop.Height = Math.Round(normH, 4);
+        _workspaceService.SaveProject(_currentProject);
+
+        var (effW, effH) = _currentProject.GetEffectiveVideoDimensions();
+        string ratioTag = string.Equals(_currentProject.Crop.AspectPreset, "Free", StringComparison.OrdinalIgnoreCase)
+            ? "Tự do"
+            : _currentProject.Crop.AspectPreset;
+        CropDragThumb.Tag = $"Crop {effW}×{effH} ({ratioTag})";
+
+        UpdateCropMasksGeometry(vp, left, top, w, h);
+        RefreshVideoSpecsHeader();
+    }
+
+    private void CropThumb_DragStarted(object sender, DragStartedEventArgs e) => PushUndoSnapshot();
+
+    private void CropDragThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 40) return;
+
+        double maxLeft = Math.Max(vp.X, vp.Right - CropBoxVisual.Width);
+        double maxTop = Math.Max(vp.Y, vp.Bottom - CropBoxVisual.Height);
+        double left = Math.Clamp(Canvas.GetLeft(CropBoxVisual) + e.HorizontalChange, vp.X, maxLeft);
+        double top = Math.Clamp(Canvas.GetTop(CropBoxVisual) + e.VerticalChange, vp.Y, maxTop);
+        Canvas.SetLeft(CropBoxVisual, left);
+        Canvas.SetTop(CropBoxVisual, top);
+        SaveCropVisualToProject();
+    }
+
+    private void ResizeCropCorner(double dx, double dy, bool anchorRight, bool anchorBottom)
+    {
+        if (_currentProject == null) return;
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 40) return;
+
+        double left = Canvas.GetLeft(CropBoxVisual);
+        double top = Canvas.GetTop(CropBoxVisual);
+        double w = CropBoxVisual.Width;
+        double h = CropBoxVisual.Height;
+
+        double anchorX = anchorRight ? left + w : left;
+        double anchorY = anchorBottom ? top + h : top;
+        double maxW = Math.Max(36, anchorRight ? anchorX - vp.X : vp.Right - anchorX);
+        double maxH = Math.Max(36, anchorBottom ? anchorY - vp.Y : vp.Bottom - anchorY);
+        double minSide = Math.Min(44, Math.Min(vp.Width, vp.Height) * 0.45);
+
+        double newW = anchorRight ? w - dx : w + dx;
+        double newH = anchorBottom ? h - dy : h + dy;
+
+        var lockedRatio = TryGetCropPresetRatio(_currentProject.Crop?.AspectPreset);
+        if (lockedRatio.HasValue)
+        {
+            double r = lockedRatio.Value;
+            newW = Math.Clamp(newW, minSide, maxW);
+            newH = newW / r;
+            if (newH > maxH)
+            {
+                newH = maxH;
+                newW = newH * r;
+            }
+            if (newH < minSide)
+            {
+                newH = minSide;
+                newW = newH * r;
+            }
+            if (newW > maxW + 0.5 || newH > maxH + 0.5)
+                return;
+        }
+        else
+        {
+            newW = Math.Clamp(newW, minSide, maxW);
+            newH = Math.Clamp(newH, minSide, maxH);
+        }
+
+        double newLeft = anchorRight ? anchorX - newW : anchorX;
+        double newTop = anchorBottom ? anchorY - newH : anchorY;
+
+        CropBoxVisual.Width = newW;
+        CropBoxVisual.Height = newH;
+        Canvas.SetLeft(CropBoxVisual, Math.Clamp(newLeft, vp.X, vp.Right - newW));
+        Canvas.SetTop(CropBoxVisual, Math.Clamp(newTop, vp.Y, vp.Bottom - newH));
+        SaveCropVisualToProject();
+    }
+
+    private void CropResizeNW_DragDelta(object sender, DragDeltaEventArgs e) =>
+        ResizeCropCorner(e.HorizontalChange, e.VerticalChange, anchorRight: true, anchorBottom: true);
+
+    private void CropResizeNE_DragDelta(object sender, DragDeltaEventArgs e) =>
+        ResizeCropCorner(e.HorizontalChange, e.VerticalChange, anchorRight: false, anchorBottom: true);
+
+    private void CropResizeSW_DragDelta(object sender, DragDeltaEventArgs e) =>
+        ResizeCropCorner(e.HorizontalChange, e.VerticalChange, anchorRight: true, anchorBottom: false);
+
+    private void CropResizeSE_DragDelta(object sender, DragDeltaEventArgs e) =>
+        ResizeCropCorner(e.HorizontalChange, e.VerticalChange, anchorRight: false, anchorBottom: false);
+
+    private void BtnCropPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentProject == null || (sender as FrameworkElement)?.Tag is not string preset)
+            return;
+
+        PushUndoSnapshot();
+        _currentProject.Crop ??= new VideoCropConfig();
+        _currentProject.Crop.IsEnabled = true;
+        _currentProject.Crop.AspectPreset = preset;
+
+        var lockedRatio = TryGetCropPresetRatio(preset);
+        if (lockedRatio.HasValue)
+        {
+            double srcAspect = (double)Math.Max(2, _currentProject.VideoWidth) / Math.Max(2, _currentProject.VideoHeight);
+            double rel = lockedRatio.Value / srcAspect;
+            double normW, normH;
+            if (rel <= 1.0)
+            {
+                normH = 1.0;
+                normW = Math.Clamp(rel, 0.08, 1.0);
+            }
+            else
+            {
+                normW = 1.0;
+                normH = Math.Clamp(1.0 / rel, 0.08, 1.0);
+            }
+
+            _currentProject.Crop.Width = Math.Round(normW, 4);
+            _currentProject.Crop.Height = Math.Round(normH, 4);
+            _currentProject.Crop.X = Math.Round((1.0 - normW) / 2.0, 4);
+            _currentProject.Crop.Y = Math.Round((1.0 - normH) / 2.0, 4);
+        }
+
+        _workspaceService.SaveProject(_currentProject);
+        UpdateCropPresetButtonStyles();
+        SyncCropVisualFromProject();
+        RefreshVideoSpecsHeader();
+
+        var (effW, effH) = _currentProject.GetEffectiveVideoDimensions();
+        TxtMiniStatus.Text = $"•  Đã đặt tỉ lệ Crop {preset} ({effW}×{effH})";
+    }
+
+    private void BtnCropReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentProject == null) return;
+        PushUndoSnapshot();
+        _currentProject.Crop = new VideoCropConfig { IsEnabled = false };
+        _workspaceService.SaveProject(_currentProject);
+        SetCropEditMode(false);
+        TxtMiniStatus.Text = "•  Đã khôi phục khung hình video gốc (bỏ Crop)";
+    }
+
+    private void BtnCropDone_Click(object sender, RoutedEventArgs e)
+    {
+        SetCropEditMode(false);
+        if (_currentProject?.Crop?.HasEffectiveCrop == true)
+        {
+            var (cw, ch) = _currentProject.GetEffectiveVideoDimensions();
+            TxtMiniStatus.Text = $"•  Đang áp dụng khung Crop {cw}×{ch} (bấm lại biểu tượng Crop nếu muốn chỉnh tiếp)";
+        }
+    }
+
+    /// <summary>
+    /// Tính vùng hình chữ nhật thực tế của khung hình video bên trong sân khấu (trừ viền đen letterbox / pillarbox).
+    /// Giúp tọa độ Mosaic Blur và vùng quét OCR thủ công khớp 1:1 với pixel video gốc trên cả 16:9 lẫn 9:16.
+    /// </summary>
+    private Rect GetRenderedVideoViewport()
+    {
+        double stageW = VideoOverlayCanvas.ActualWidth > 10
+            ? VideoOverlayCanvas.ActualWidth
+            : Math.Max(0, VideoStageBorder.ActualWidth - 2);
+        double stageH = VideoOverlayCanvas.ActualHeight > 10
+            ? VideoOverlayCanvas.ActualHeight
+            : Math.Max(0, VideoStageBorder.ActualHeight - 2);
+
+        if (_currentProject == null ||
+            _currentProject.VideoWidth <= 0 ||
+            _currentProject.VideoHeight <= 0 ||
+            stageW < 40 ||
+            stageH < 40)
+        {
+            return new Rect(0, 0, stageW, stageH);
+        }
+
+        double scale = Math.Min(stageW / _currentProject.VideoWidth, stageH / _currentProject.VideoHeight);
+        double renderW = Math.Max(40, _currentProject.VideoWidth * scale);
+        double renderH = Math.Max(24, _currentProject.VideoHeight * scale);
+        double offsetX = Math.Max(0, (stageW - renderW) / 2.0);
+        double offsetY = Math.Max(0, (stageH - renderH) / 2.0);
+        return new Rect(offsetX, offsetY, renderW, renderH);
+    }
+
     private void SyncBlurBoxVisualFromProject()
     {
         if (_currentProject == null || !_currentProject.BlurEnabled || _compareOriginal)
@@ -1408,35 +1810,51 @@ public partial class MainWindow : Window
             return;
         }
 
-        double cw = VideoStageBorder.ActualWidth;
-        double ch = VideoStageBorder.ActualHeight;
-        if (cw < 40 || ch < 40) return;
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 24) return;
 
-        BlurBoxVisual.Width = Math.Max(40, _currentProject.BlurW * cw);
-        BlurBoxVisual.Height = Math.Max(24, _currentProject.BlurH * ch);
-        Canvas.SetLeft(BlurBoxVisual, _currentProject.BlurX * cw);
-        Canvas.SetTop(BlurBoxVisual, _currentProject.BlurY * ch);
+        double minW = Math.Min(36, vp.Width * 0.5);
+        double minH = Math.Min(20, vp.Height * 0.5);
+
+        double w = Math.Clamp(_currentProject.BlurW * vp.Width, minW, vp.Width);
+        double h = Math.Clamp(_currentProject.BlurH * vp.Height, minH, vp.Height);
+        double left = Math.Clamp(vp.X + _currentProject.BlurX * vp.Width, vp.X, vp.Right - w);
+        double top = Math.Clamp(vp.Y + _currentProject.BlurY * vp.Height, vp.Y, vp.Bottom - h);
+
+        BlurBoxVisual.Width = w;
+        BlurBoxVisual.Height = h;
+        Canvas.SetLeft(BlurBoxVisual, left);
+        Canvas.SetTop(BlurBoxVisual, top);
         BlurBoxVisual.Visibility = Visibility.Visible;
     }
 
     private void SaveBlurVisualToProject()
     {
         if (_currentProject == null) return;
-        double cw = VideoStageBorder.ActualWidth;
-        double ch = VideoStageBorder.ActualHeight;
-        if (cw < 40 || ch < 40) return;
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 24) return;
 
-        _currentProject.BlurX = Math.Clamp(Canvas.GetLeft(BlurBoxVisual) / cw, 0, 0.95);
-        _currentProject.BlurY = Math.Clamp(Canvas.GetTop(BlurBoxVisual) / ch, 0, 0.95);
-        _currentProject.BlurW = Math.Clamp(BlurBoxVisual.Width / cw, 0.05, 1.0 - _currentProject.BlurX);
-        _currentProject.BlurH = Math.Clamp(BlurBoxVisual.Height / ch, 0.05, 1.0 - _currentProject.BlurY);
+        double normX = Math.Clamp((Canvas.GetLeft(BlurBoxVisual) - vp.X) / vp.Width, 0, 0.95);
+        double normY = Math.Clamp((Canvas.GetTop(BlurBoxVisual) - vp.Y) / vp.Height, 0, 0.95);
+        double normW = Math.Clamp(BlurBoxVisual.Width / vp.Width, 0.04, 1.0 - normX);
+        double normH = Math.Clamp(BlurBoxVisual.Height / vp.Height, 0.04, 1.0 - normY);
+
+        _currentProject.BlurX = Math.Round(normX, 4);
+        _currentProject.BlurY = Math.Round(normY, 4);
+        _currentProject.BlurW = Math.Round(normW, 4);
+        _currentProject.BlurH = Math.Round(normH, 4);
         _workspaceService.SaveProject(_currentProject);
     }
 
     private void BlurDragThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        double left = Math.Clamp(Canvas.GetLeft(BlurBoxVisual) + e.HorizontalChange, 0, Math.Max(0, VideoStageBorder.ActualWidth - BlurBoxVisual.Width));
-        double top = Math.Clamp(Canvas.GetTop(BlurBoxVisual) + e.VerticalChange, 0, Math.Max(0, VideoStageBorder.ActualHeight - BlurBoxVisual.Height));
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 24) return;
+
+        double maxLeft = Math.Max(vp.X, vp.Right - BlurBoxVisual.Width);
+        double maxTop = Math.Max(vp.Y, vp.Bottom - BlurBoxVisual.Height);
+        double left = Math.Clamp(Canvas.GetLeft(BlurBoxVisual) + e.HorizontalChange, vp.X, maxLeft);
+        double top = Math.Clamp(Canvas.GetTop(BlurBoxVisual) + e.VerticalChange, vp.Y, maxTop);
         Canvas.SetLeft(BlurBoxVisual, left);
         Canvas.SetTop(BlurBoxVisual, top);
         SaveBlurVisualToProject();
@@ -1444,21 +1862,36 @@ public partial class MainWindow : Window
 
     private void BlurResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        double maxW = Math.Max(40, VideoStageBorder.ActualWidth - Canvas.GetLeft(BlurBoxVisual));
-        double maxH = Math.Max(24, VideoStageBorder.ActualHeight - Canvas.GetTop(BlurBoxVisual));
-        BlurBoxVisual.Width = Math.Clamp(BlurBoxVisual.Width + e.HorizontalChange, 40, maxW);
-        BlurBoxVisual.Height = Math.Clamp(BlurBoxVisual.Height + e.VerticalChange, 24, maxH);
+        var vp = GetRenderedVideoViewport();
+        if (vp.Width < 40 || vp.Height < 24) return;
+
+        double minW = Math.Min(36, vp.Width * 0.5);
+        double minH = Math.Min(20, vp.Height * 0.5);
+        double maxW = Math.Max(minW, vp.Right - Canvas.GetLeft(BlurBoxVisual));
+        double maxH = Math.Max(minH, vp.Bottom - Canvas.GetTop(BlurBoxVisual));
+        BlurBoxVisual.Width = Math.Clamp(BlurBoxVisual.Width + e.HorizontalChange, minW, maxW);
+        BlurBoxVisual.Height = Math.Clamp(BlurBoxVisual.Height + e.VerticalChange, minH, maxH);
         SaveBlurVisualToProject();
     }
 
-    private void VideoStageBorder_SizeChanged(object sender, SizeChangedEventArgs e) => SyncBlurBoxVisualFromProject();
+    private void VideoStageBorder_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        SyncBlurBoxVisualFromProject();
+        SyncCropVisualFromProject();
+    }
 
     private void BtnCompareOrig_Click(object sender, RoutedEventArgs e)
     {
         _compareOriginal = BtnCompareOrig.IsChecked == true;
+        if (_compareOriginal && _isEditingCrop)
+            SetCropEditMode(false);
+
         SyncBlurBoxVisualFromProject();
+        SyncCropVisualFromProject();
+        var activeClip = FindClipAtTimeline(TimelineCtrl.CurrentTime);
+        SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, activeClip);
         UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
-        SyncLiveDubAudio(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
+        SyncLiveDubAudio(TimelineCtrl.CurrentTime, activeClip);
     }
 
     // =========================================================================
@@ -1555,8 +1988,7 @@ public partial class MainWindow : Window
 
         PauseVideo();
         StopAudioPreview();
-        _audioPreviewPlayer.Open(new Uri(fullPath));
-        _audioPreviewPlayer.Play();
+        _audioPreviewPlayer.PlayFile(fullPath, volume: Math.Clamp(SliderDubVol.Value, 0.2, 1.5));
     }
 
     private async void BtnRegenSegment_Click(object sender, RoutedEventArgs e)
@@ -1591,26 +2023,71 @@ public partial class MainWindow : Window
     private void StopAudioPreview()
     {
         _audioPreviewPlayer.Stop();
-        _audioPreviewPlayer.Close();
         StopLiveDubAudio();
     }
     private void StopLiveDubAudio()
     {
         _activeLiveDubSegmentId = -1;
         _liveDubEnded = false;
-        _pendingLiveDubSeekSec = 0;
-        try
-        {
-            _liveDubPlayer.Stop();
-            _liveDubPlayer.Close();
-        }
-        catch { }
+        _liveDubPlayer.Stop();
     }
-    private void ApplyOriginalAudioVolume(VideoClipItem? activeClip, bool isDubSpeaking)
+    private static double ComputeClipFadeGain(double timelineSec, VideoClipItem? clip)
+    {
+        if (clip == null) return 1.0;
+        double dur = clip.Duration;
+        if (dur <= 0.05) return 1.0;
+
+        double localSec = Math.Clamp(timelineSec - clip.TimelineStart, 0, dur);
+        double fadeIn = Math.Clamp(clip.FadeInSec, 0, dur * 0.5);
+        double fadeOut = Math.Clamp(clip.FadeOutSec, 0, dur * 0.5);
+        double gain = 1.0;
+
+        if (fadeIn > 0.02 && localSec < fadeIn)
+            gain = Math.Min(gain, localSec / fadeIn);
+        if (fadeOut > 0.02 && localSec > dur - fadeOut)
+            gain = Math.Min(gain, (dur - localSec) / fadeOut);
+
+        return Math.Clamp(gain, 0.0, 1.0);
+    }
+
+    private void SyncActiveClipVisualEffects(double timelineSec, VideoClipItem? activeClip)
+    {
+        if (_flyleafPlayer != null)
+        {
+            bool wantFlip = !_compareOriginal && activeClip?.IsFlippedH == true;
+            if (_flyleafPlayer.HFlip != wantFlip)
+            {
+                try { _flyleafPlayer.HFlip = wantFlip; } catch { }
+            }
+        }
+
+        if (ClipFadeVeil != null)
+        {
+            if (_compareOriginal || activeClip == null || !_hasVideoLoaded)
+            {
+                ClipFadeVeil.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                double fadeGain = ComputeClipFadeGain(timelineSec, activeClip);
+                if (fadeGain < 0.985)
+                {
+                    ClipFadeVeil.Opacity = Math.Clamp(1.0 - fadeGain, 0.0, 1.0);
+                    ClipFadeVeil.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    ClipFadeVeil.Visibility = Visibility.Collapsed;
+                }
+            }
+        }
+    }
+
+    private void ApplyOriginalAudioVolume(VideoClipItem? activeClip, bool isDubSpeaking, double? timelineSec = null)
     {
         if (_flyleafPlayer == null) return;
 
-        bool muteOrig = !_compareOriginal && (_origTrackMuted || activeClip?.IsMuted == true);
+        bool muteOrig = !_compareOriginal && (_origTrackMuted || activeClip?.IsMuted == true || (activeClip != null && activeClip.Volume <= 0.005));
         _flyleafPlayer.Audio.Mute = muteOrig;
 
         int targetVol;
@@ -1621,9 +2098,11 @@ public partial class MainWindow : Window
         else
         {
             double baseSlider = SliderOrigVol?.Value ?? 0.2;
+            double clipVol = activeClip != null ? Math.Clamp(activeClip.Volume, 0.0, 2.0) : 1.0;
+            double fadeGain = ComputeClipFadeGain(timelineSec ?? TimelineCtrl.CurrentTime, activeClip);
             // Khi có giọng thuyết minh đang đọc, tự hạ thêm âm lượng nền gốc (Live Ducking)
             double duckFactor = isDubSpeaking ? 0.45 : 1.0;
-            targetVol = Math.Clamp((int)Math.Round(baseSlider * 100.0 * duckFactor), 0, 100);
+            targetVol = Math.Clamp((int)Math.Round(baseSlider * clipVol * fadeGain * 100.0 * duckFactor), 0, 150);
         }
 
         if (_lastAppliedOrigVol != targetVol)
@@ -1638,7 +2117,7 @@ public partial class MainWindow : Window
         {
             if (_activeLiveDubSegmentId != -1)
                 StopLiveDubAudio();
-            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false);
+            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false, timelineSec);
             return;
         }
 
@@ -1654,14 +2133,14 @@ public partial class MainWindow : Window
         {
             if (_activeLiveDubSegmentId != -1)
                 StopLiveDubAudio();
-            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false);
+            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false, timelineSec);
             return;
         }
 
-        ApplyOriginalAudioVolume(activeClip, isDubSpeaking: true);
+        ApplyOriginalAudioVolume(activeClip, isDubSpeaking: true, timelineSec);
 
         double targetSpeed = Math.Round(SliderPlaySpeed.Value, 1);
-        double targetVol = Math.Clamp(SliderDubVol.Value, 0.0, 1.0);
+        double targetVol = Math.Clamp(SliderDubVol.Value, 0.0, 1.5);
 
         if (activeSeg.Id != _activeLiveDubSegmentId)
         {
@@ -1675,12 +2154,8 @@ public partial class MainWindow : Window
             StopLiveDubAudio();
             _activeLiveDubSegmentId = activeSeg.Id;
             _liveDubEnded = false;
-            _pendingLiveDubSeekSec = Math.Max(0, timelineSec - activeSeg.Start);
-
-            _liveDubPlayer.Open(new Uri(fullPath));
-            _liveDubPlayer.Volume = targetVol;
-            _liveDubPlayer.SpeedRatio = targetSpeed;
-            _liveDubPlayer.Play();
+            double startOffset = Math.Max(0, timelineSec - activeSeg.Start);
+            _liveDubPlayer.PlayFile(fullPath, targetVol, targetSpeed, startOffset);
             return;
         }
 
@@ -1689,14 +2164,14 @@ public partial class MainWindow : Window
         if (Math.Abs(_liveDubPlayer.SpeedRatio - targetSpeed) > 0.05)
             _liveDubPlayer.SpeedRatio = targetSpeed;
 
-        if (!_liveDubEnded && _liveDubPlayer.NaturalDuration.HasTimeSpan)
+        if (!_liveDubEnded && _liveDubPlayer.IsPlaying && _liveDubPlayer.HasDuration)
         {
             double expectedOffset = Math.Max(0, timelineSec - activeSeg.Start);
-            double actualOffset = _liveDubPlayer.Position.TotalSeconds;
-            double maxOffset = Math.Max(0, _liveDubPlayer.NaturalDuration.TimeSpan.TotalSeconds - 0.08);
+            double actualOffset = _liveDubPlayer.PositionSeconds;
+            double maxOffset = Math.Max(0, _liveDubPlayer.DurationSeconds - 0.08);
 
-            if (Math.Abs(expectedOffset - actualOffset) > 0.35 && expectedOffset < maxOffset)
-                _liveDubPlayer.Position = TimeSpan.FromSeconds(expectedOffset);
+            if (Math.Abs(expectedOffset - actualOffset) > 0.40 && expectedOffset < maxOffset)
+                _liveDubPlayer.SeekSeconds(expectedOffset);
         }
     }
 
@@ -1738,7 +2213,9 @@ public partial class MainWindow : Window
         else
             SeekVideoTo(TimelineCtrl.CurrentTime);
 
-        _flyleafPlayer.Speed = Math.Round(SliderPlaySpeed.Value, 1);
+        var startClip = FindClipAtTimeline(TimelineCtrl.CurrentTime);
+        double clipSpeed = startClip?.Speed ?? 1.0;
+        _flyleafPlayer.Speed = Math.Clamp(Math.Round(SliderPlaySpeed.Value * clipSpeed, 2), 0.25, 4.0);
         _flyleafPlayer.Play();
         _isPlaying = true;
         _playbackTimer.Start();
@@ -1791,6 +2268,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        double desiredVideoSpeed = Math.Clamp(Math.Round(SliderPlaySpeed.Value * Math.Max(0.25, activeClip.Speed), 2), 0.25, 4.0);
+        if (Math.Abs(_flyleafPlayer.Speed - desiredVideoSpeed) > 0.03)
+        {
+            try { _flyleafPlayer.Speed = desiredVideoSpeed; } catch { }
+        }
+
         double timelinePos = activeClip.TimelineStart + Math.Max(0, sourcePos - activeClip.SourceStart) / Math.Max(0.25, activeClip.Speed);
         timelinePos = Math.Clamp(timelinePos, activeClip.TimelineStart, activeClip.TimelineEnd);
         _lastPlaybackTimelineSec = timelinePos;
@@ -1798,6 +2281,7 @@ public partial class MainWindow : Window
         TimelineCtrl.CurrentTime = timelinePos;
         UpdateTimecodeDisplay(timelinePos);
         UpdateLiveSubtitle(timelinePos);
+        SyncActiveClipVisualEffects(timelinePos, activeClip);
 
         SyncLiveDubAudio(timelinePos, activeClip);
     }
@@ -1865,7 +2349,9 @@ public partial class MainWindow : Window
                 var v = _flyleafPlayer.Video;
                 TxtMiniStatus.Text = $"•  VP: {_flyleafConfig.Video.VideoProcessor} | {v.Codec} {v.PixelFormat} | Zoom gốc: {_flyleafBaseZoom}";
                 _lastAppliedOrigVol = -1;
-                ApplyOriginalAudioVolume(null, false);
+                var curClip = FindClipAtTimeline(TimelineCtrl.CurrentTime);
+                SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, curClip);
+                ApplyOriginalAudioVolume(curClip, false);
             });
         };
 
@@ -1924,6 +2410,8 @@ public partial class MainWindow : Window
     {
         _playbackTimer.Stop();
         StopLiveDubAudio();
+        _liveDubPlayer.Dispose();
+        _audioPreviewPlayer.Dispose();
         VieNeuSidecarManager.Shutdown();
         OllamaLocalManager.Shutdown();
         WhisperNetTranscriber.ReleaseCachedModel();
@@ -1953,6 +2441,8 @@ public partial class MainWindow : Window
         UpdateLiveSubtitle(clamped);
 
         var clip = FindClipAtTimeline(clamped);
+        SyncActiveClipVisualEffects(clamped, clip);
+        ApplyOriginalAudioVolume(clip, isDubSpeaking: false, clamped);
         if (clip != null)
         {
             double sourceSec = clip.SourceStart + Math.Max(0, clamped - clip.TimelineStart) * Math.Max(0.25, clip.Speed);
@@ -2093,8 +2583,7 @@ public partial class MainWindow : Window
                     {
                         PauseVideo();
                         StopAudioPreview();
-                        _audioPreviewPlayer.Open(new Uri(fullPath));
-                        _audioPreviewPlayer.Play();
+                        _audioPreviewPlayer.PlayFile(fullPath, volume: Math.Clamp(SliderDubVol.Value, 0.2, 1.5));
                     }
                 }
                 break;
@@ -2235,9 +2724,36 @@ public partial class MainWindow : Window
             case "duplicate_clip": DuplicateSelectedVideoClip(); break;
             case "flip_clip": ToggleFlipSelectedVideoClip(); break;
             case "mute_clip":
+                PushUndoSnapshot();
                 e.Clip.IsMuted = !e.Clip.IsMuted;
                 RepackVideoClips(forceRipple: false);
+                ApplyOriginalAudioVolume(FindClipAtTimeline(TimelineCtrl.CurrentTime), _activeLiveDubSegmentId != -1);
                 TxtMiniStatus.Text = e.Clip.IsMuted ? $"•  Đã tắt tiếng đoạn video #{e.Clip.Id}" : $"•  Đã bật lại tiếng đoạn video #{e.Clip.Id}";
+                break;
+            case "vol_50":
+            case "vol_100":
+            case "vol_150":
+            case "vol_200":
+                PushUndoSnapshot();
+                e.Clip.IsMuted = false;
+                e.Clip.Volume = e.Action switch { "vol_50" => 0.5, "vol_150" => 1.5, "vol_200" => 2.0, _ => 1.0 };
+                RepackVideoClips(forceRipple: false);
+                ApplyOriginalAudioVolume(FindClipAtTimeline(TimelineCtrl.CurrentTime), _activeLiveDubSegmentId != -1);
+                TxtMiniStatus.Text = $"•  Âm lượng đoạn video #{e.Clip.Id}: {e.Clip.Volume * 100:0}%";
+                break;
+            case "fade_0":
+            case "fade_05":
+            case "fade_10":
+            case "fade_15":
+                PushUndoSnapshot();
+                double fSec = e.Action switch { "fade_05" => 0.5, "fade_10" => 1.0, "fade_15" => 1.5, _ => 0.0 };
+                e.Clip.FadeInSec = fSec;
+                e.Clip.FadeOutSec = fSec;
+                RepackVideoClips(forceRipple: false);
+                SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
+                TxtMiniStatus.Text = fSec <= 0.01
+                    ? $"•  Đã tắt Fade cho đoạn video #{e.Clip.Id}"
+                    : $"•  Đã bật Fade In/Out {fSec:0.0}s cho đoạn video #{e.Clip.Id}";
                 break;
             case "merge_clip": MergeSelectedVideoClipWithNext(); break;
             case "delete_clip": DeleteSelectedVideoClip(); break;
@@ -2276,10 +2792,14 @@ public partial class MainWindow : Window
             TimelineStart = Math.Round(t, 3),
             Speed = clip.Speed,
             IsFlippedH = clip.IsFlippedH,
-            IsMuted = clip.IsMuted
+            IsMuted = clip.IsMuted,
+            Volume = clip.Volume,
+            FadeInSec = 0,
+            FadeOutSec = clip.FadeOutSec
         };
 
         clip.SourceEnd = splitSrc;
+        clip.FadeOutSec = 0;
         int idx = _currentProject.VideoClips.IndexOf(clip);
         _currentProject.VideoClips.Insert(idx + 1, second);
         _selectedVideoClip = second;
@@ -2348,7 +2868,10 @@ public partial class MainWindow : Window
             TimelineStart = clip.TimelineEnd,
             Speed = clip.Speed,
             IsFlippedH = clip.IsFlippedH,
-            IsMuted = clip.IsMuted
+            IsMuted = clip.IsMuted,
+            Volume = clip.Volume,
+            FadeInSec = clip.FadeInSec,
+            FadeOutSec = clip.FadeOutSec
         };
 
         int idx = _currentProject.VideoClips.IndexOf(clip);
@@ -2366,6 +2889,7 @@ public partial class MainWindow : Window
 
         clip.IsFlippedH = !clip.IsFlippedH;
         RepackVideoClips(forceRipple: false);
+        SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
         TxtMiniStatus.Text = clip.IsFlippedH
             ? $"•  Đã bật lật ngang (Mirror) cho đoạn #{clip.Id}"
             : $"•  Đã tắt lật ngang cho đoạn #{clip.Id}";
@@ -2430,10 +2954,12 @@ public partial class MainWindow : Window
 
     private void BtnTimelineCrop_Click(object sender, RoutedEventArgs e)
     {
-        ToolCrop.IsChecked = !(ToolCrop.IsChecked == true);
-        TxtMiniStatus.Text = ToolCrop.IsChecked == true
-            ? "•  Chế độ cắt khung hình (Crop): chọn vùng trên video"
-            : "•  Đã thoát chế độ cắt khung hình";
+        if (_currentProject == null || !_hasVideoLoaded)
+        {
+            MessageBox.Show("Hãy nhập video trước khi cắt khung hình (Crop).");
+            return;
+        }
+        SetCropEditMode(!_isEditingCrop);
     }
 
     private void BtnTimelineDuplicate_Click(object sender, RoutedEventArgs e) => DuplicateSelectedVideoClip();
@@ -2485,6 +3011,7 @@ public partial class MainWindow : Window
     {
         public List<VideoClipItem> VideoClips { get; set; } = new();
         public System.Collections.ObjectModel.ObservableCollection<SegmentItem> Segments { get; set; } = new();
+        public VideoCropConfig Crop { get; set; } = new();
     }
 
     private void PushUndoSnapshot()
@@ -2493,7 +3020,8 @@ public partial class MainWindow : Window
         var snap = new TimelineSnapshot
         {
             VideoClips = _currentProject.VideoClips,
-            Segments = _currentProject.Segments
+            Segments = _currentProject.Segments,
+            Crop = _currentProject.Crop ?? new VideoCropConfig()
         };
         _undoStack.Push(JsonSerializer.Serialize(snap));
         _redoStack.Clear();
@@ -2507,9 +3035,13 @@ public partial class MainWindow : Window
 
         _currentProject.VideoClips = snap.VideoClips;
         _currentProject.Segments = snap.Segments;
+        _currentProject.Crop = snap.Crop ?? new VideoCropConfig();
         _selectedVideoClip = _currentProject.VideoClips.FirstOrDefault();
         _workspaceService.SaveProject(_currentProject);
         BindSegmentsToUi();
+        SyncCropVisualFromProject();
+        RefreshVideoSpecsHeader();
+        SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, FindClipAtTimeline(TimelineCtrl.CurrentTime));
         UpdateTimecodeDisplay(TimelineCtrl.CurrentTime);
         UpdateSelectedElementBar();
     }
@@ -2524,7 +3056,8 @@ public partial class MainWindow : Window
         var current = JsonSerializer.Serialize(new TimelineSnapshot
         {
             VideoClips = _currentProject.VideoClips,
-            Segments = _currentProject.Segments
+            Segments = _currentProject.Segments,
+            Crop = _currentProject.Crop ?? new VideoCropConfig()
         });
         _redoStack.Push(current);
         ApplyTimelineSnapshot(_undoStack.Pop());
@@ -2537,7 +3070,8 @@ public partial class MainWindow : Window
         var current = JsonSerializer.Serialize(new TimelineSnapshot
         {
             VideoClips = _currentProject.VideoClips,
-            Segments = _currentProject.Segments
+            Segments = _currentProject.Segments,
+            Crop = _currentProject.Crop ?? new VideoCropConfig()
         });
         _undoStack.Push(current);
         ApplyTimelineSnapshot(_redoStack.Pop());
@@ -2570,6 +3104,10 @@ public partial class MainWindow : Window
         {
             TxtSelectedElementInfo.Text = $"Đoạn video #{clip.Id} · {clip.Duration:0.00}s";
             TxtQuickClipSpeed.Text = $"⚡ {clip.Speed:0.00}x";
+            string fadeShort = (clip.FadeInSec > 0.02 || clip.FadeOutSec > 0.02)
+                ? $" · ◐ {Math.Max(clip.FadeInSec, clip.FadeOutSec):0.0}s"
+                : "";
+            TxtQuickClipVolFade.Text = $"🎚 {clip.Volume * 100:0}%{fadeShort}";
             TxtQuickClipMute.Text = clip.IsMuted ? "🔇 Đã tắt" : "🔊 Tiếng";
             PanelQuickClipActions.Visibility = Visibility.Visible;
             return;
@@ -2624,10 +3162,91 @@ public partial class MainWindow : Window
         PushUndoSnapshot();
         clip.IsMuted = !clip.IsMuted;
         RepackVideoClips(forceRipple: false);
+        ApplyOriginalAudioVolume(FindClipAtTimeline(TimelineCtrl.CurrentTime), _activeLiveDubSegmentId != -1);
         UpdateSelectedElementBar();
         TxtMiniStatus.Text = clip.IsMuted
             ? $"•  Đã tắt tiếng đoạn video #{clip.Id}"
             : $"•  Đã bật lại tiếng đoạn video #{clip.Id}";
+    }
+
+    private void BtnQuickClipVolFade_Click(object sender, RoutedEventArgs e)
+    {
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        _syncingClipAudioPopup = true;
+        _clipAudioPopupPushedUndo = false;
+        double maxHalfDur = Math.Max(0.2, Math.Min(5.0, Math.Round(clip.Duration * 0.5, 1)));
+        TxtPopupClipTitle.Text = $"ÂM LƯỢNG & FADE CLIP #{clip.Id}";
+        SliderClipVolume.Value = Math.Clamp(clip.Volume, 0, 2.0);
+        SliderClipFadeIn.Maximum = maxHalfDur;
+        SliderClipFadeOut.Maximum = maxHalfDur;
+        SliderClipFadeIn.Value = Math.Clamp(clip.FadeInSec, 0, maxHalfDur);
+        SliderClipFadeOut.Value = Math.Clamp(clip.FadeOutSec, 0, maxHalfDur);
+        TxtClipVolPopupVal.Text = $"{SliderClipVolume.Value * 100:0}%";
+        TxtClipFadeInVal.Text = $"{SliderClipFadeIn.Value:0.1}s";
+        TxtClipFadeOutVal.Text = $"{SliderClipFadeOut.Value:0.1}s";
+        _syncingClipAudioPopup = false;
+
+        PopupClipAudioFade.IsOpen = !PopupClipAudioFade.IsOpen;
+    }
+
+    private void SliderClipVolFade_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncingClipAudioPopup || !IsLoaded || _currentProject == null) return;
+        var clip = GetActiveVideoClip();
+        if (clip == null) return;
+
+        if (!_clipAudioPopupPushedUndo)
+        {
+            PushUndoSnapshot();
+            _clipAudioPopupPushedUndo = true;
+        }
+
+        clip.Volume = Math.Round(SliderClipVolume.Value, 2);
+        if (clip.Volume > 0.02 && clip.IsMuted)
+            clip.IsMuted = false;
+
+        clip.FadeInSec = Math.Round(SliderClipFadeIn.Value, 2);
+        clip.FadeOutSec = Math.Round(SliderClipFadeOut.Value, 2);
+
+        TxtClipVolPopupVal.Text = $"{clip.Volume * 100:0}%";
+        TxtClipFadeInVal.Text = $"{clip.FadeInSec:0.1}s";
+        TxtClipFadeOutVal.Text = $"{clip.FadeOutSec:0.1}s";
+
+        _workspaceService.SaveProject(_currentProject);
+        TimelineCtrl.LoadProject(_currentProject, selectedClipId: clip.Id);
+        UpdateSelectedElementBar();
+
+        var curClip = FindClipAtTimeline(TimelineCtrl.CurrentTime);
+        SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, curClip);
+        ApplyOriginalAudioVolume(curClip, _activeLiveDubSegmentId != -1);
+    }
+
+    private void BtnResetClipVolFade_Click(object sender, RoutedEventArgs e)
+    {
+        var clip = GetActiveVideoClip();
+        if (_currentProject == null || clip == null) return;
+
+        PushUndoSnapshot();
+        _syncingClipAudioPopup = true;
+        clip.Volume = 1.0;
+        clip.FadeInSec = 0.0;
+        clip.FadeOutSec = 0.0;
+        clip.IsMuted = false;
+        SliderClipVolume.Value = 1.0;
+        SliderClipFadeIn.Value = 0.0;
+        SliderClipFadeOut.Value = 0.0;
+        TxtClipVolPopupVal.Text = "100%";
+        TxtClipFadeInVal.Text = "0.0s";
+        TxtClipFadeOutVal.Text = "0.0s";
+        _syncingClipAudioPopup = false;
+
+        RepackVideoClips(forceRipple: false);
+        var curClip = FindClipAtTimeline(TimelineCtrl.CurrentTime);
+        SyncActiveClipVisualEffects(TimelineCtrl.CurrentTime, curClip);
+        ApplyOriginalAudioVolume(curClip, _activeLiveDubSegmentId != -1);
+        TxtMiniStatus.Text = $"•  Đã đặt lại âm lượng 100% & tắt Fade cho đoạn #{clip.Id}";
     }
 
     private void ListSegments_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2737,7 +3356,7 @@ public partial class MainWindow : Window
         TxtOrigVol.Text = $"{SliderOrigVol.Value * 100:0}%";
         TxtDubVol.Text = $"{SliderDubVol.Value * 100:0}%";
         ApplyOriginalAudioVolume(FindClipAtTimeline(TimelineCtrl.CurrentTime), _activeLiveDubSegmentId != -1);
-        _liveDubPlayer.Volume = Math.Clamp(SliderDubVol.Value, 0.0, 1.0);
+        _liveDubPlayer.Volume = Math.Clamp(SliderDubVol.Value, 0.0, 1.5);
     }
 
     private void SliderPlaySpeed_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -2903,12 +3522,20 @@ public partial class MainWindow : Window
 
             TxtVideoFileName.Text = Path.GetFileName(_currentProject.SourceVideo);
             TxtVideoDurHeader.Text = TimeSpan.FromSeconds(_currentProject.VideoDuration).ToString(@"mm\:ss");
-            TxtVideoSpecsHeader.Text = $"{_currentProject.VideoWidth}×{_currentProject.VideoHeight} · {_currentProject.VideoFps:0.##} fps";
+            RefreshVideoSpecsHeader();
 
             BindSegmentsToUi(reloadTimelineCache: true);
             UpdateTimecodeDisplay(0);
+            SetCropEditMode(false);
             ToolMosaic.IsChecked = _currentProject.BlurEnabled;
             SyncBlurBoxVisualFromProject();
+            SyncCropVisualFromProject();
+            SyncActiveClipVisualEffects(0, FindClipAtTimeline(0));
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                SyncBlurBoxVisualFromProject();
+                SyncCropVisualFromProject();
+            });
             UpdateLiveSubtitle(0);
 
             TxtMiniStatus.Text = $"•  Đã mở lại dự án: {Path.GetFileName(_currentProject.SourceVideo)} ({_currentProject.Segments.Count} câu)";
@@ -2960,7 +3587,10 @@ public partial class MainWindow : Window
             BurnSubtitles = _activeStyle.IsVisible,
             SubtitleStyle = _activeStyle,
             ExportDirectory = _config.CustomExportDirectory,
-            ContinueOnError = true
+            ContinueOnError = true,
+            EnableSpeakerDiarization = ChkDiarization.IsEnabled && ChkDiarization.IsChecked == true,
+            MergeShortSentences = !ChkMergeSentences.IsEnabled || ChkMergeSentences.IsChecked == true,
+            MultiVoiceMode = RadMultiVoice.IsChecked == true
         };
 
         var dlg = new BatchQueueWindow(_config, _pipeline, _workspaceService, batchOptions)

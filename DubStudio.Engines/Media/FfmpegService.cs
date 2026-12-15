@@ -18,11 +18,11 @@ public class FfmpegService
 
     public FfmpegService(string ffmpegPath = "ffmpeg", string ffprobePath = "ffprobe")
     {
-        _ffmpegPath = ResolveExecutable(ffmpegPath, "ffmpeg");
-        _ffprobePath = ResolveExecutable(ffprobePath, "ffprobe");
+        _ffmpegPath = ResolveExecutablePath(ffmpegPath, "ffmpeg");
+        _ffprobePath = ResolveExecutablePath(ffprobePath, "ffprobe");
     }
 
-    private static string ResolveExecutable(string configuredPath, string toolName)
+    public static string ResolveExecutablePath(string? configuredPath, string toolName = "ffmpeg")
     {
         var exeName = $"{toolName}.exe";
 
@@ -30,10 +30,11 @@ public class FfmpegService
         if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath.Trim()))
             return configuredPath.Trim();
 
-        // 2. Tự động tìm bộ FFmpeg đóng gói kèm app (tools\ffmpeg\) hoặc trong AppData
+        // 2. Tự động tìm bộ FFmpeg đóng gói kèm app (tools\ffmpeg\ hoặc FFmpeg\) hoặc trong AppData
         var searchPaths = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", exeName),
+            Path.Combine(AppContext.BaseDirectory, "FFmpeg", exeName),
             Path.Combine(AppContext.BaseDirectory, "ffmpeg", exeName),
             Path.Combine(AppContext.BaseDirectory, exeName),
             Path.Combine(
@@ -363,6 +364,13 @@ public class FfmpegService
         return await GetMediaDurationAsync(outWav, ct);
     }
 
+    private readonly record struct WavPcmSlice(
+        string FilePath,
+        int Channels,
+        long DataOffset,
+        long StartFrame,
+        int FrameCount);
+
     public async Task BuildDubTrackAsync(
         IEnumerable<SegmentItem> segments,
         string workspaceDir,
@@ -383,41 +391,258 @@ public class FfmpegService
             return;
         }
 
-        var args = new List<string>
+        var legacyScript = Path.Combine(workspaceDir, "build_dub_filter.txt");
+        if (File.Exists(legacyScript))
+            File.Delete(legacyScript);
+
+        var outDir = Path.GetDirectoryName(outDubWav);
+        if (!string.IsNullOrWhiteSpace(outDir))
+            Directory.CreateDirectory(outDir);
+
+        const int OutSampleRate = 44100;
+        const int OutChannels = 2;
+        const int BytesPerFrame = OutChannels * 2;
+        const int ChunkFrames = OutSampleRate * 60; // Trộn cuốn chiếu từng khung 60s (~21 MB RAM cố định)
+
+        var tempConvertedFiles = new List<string>();
+        try
         {
-            "-y",
-            "-f", "lavfi", "-t", Inv(Math.Max(0.1, totalDuration)),
-            "-i", "anullsrc=r=44100:cl=stereo"
-        };
+            var slices = new List<WavPcmSlice>(validSegs.Count);
+            foreach (var seg in validSegs)
+            {
+                ct.ThrowIfCancellationRequested();
+                var segPath = Path.Combine(workspaceDir, seg.AudioFile!);
+                long startFrame = Math.Max(0L, (long)Math.Round(seg.Start * OutSampleRate));
 
-        var filterLines = new List<string>();
-        var mixInputs = new StringBuilder("[0:a]");
+                if (!TryInspectPcm16Wav(segPath, OutSampleRate, out int ch, out long dataOffset, out int frameCount))
+                {
+                    var normWav = Path.Combine(Path.GetTempPath(), $"dubstudio_seg_norm_{Guid.NewGuid():N}.wav");
+                    tempConvertedFiles.Add(normWav);
+                    await RunProcessAsync(_ffmpegPath, new[]
+                    {
+                        "-y", "-i", segPath,
+                        "-vn", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                        normWav
+                    }, ct);
 
-        for (int i = 0; i < validSegs.Count; i++)
+                    if (!TryInspectPcm16Wav(normWav, OutSampleRate, out ch, out dataOffset, out frameCount))
+                        continue;
+
+                    segPath = normWav;
+                }
+
+                if (frameCount > 0)
+                    slices.Add(new WavPcmSlice(segPath, ch, dataOffset, startFrame, frameCount));
+            }
+
+            if (slices.Count == 0)
+            {
+                if (File.Exists(outDubWav))
+                    File.Delete(outDubWav);
+                return;
+            }
+
+            long maxAllowedFrames = (int.MaxValue - 44) / BytesPerFrame;
+            long totalFrames = Math.Clamp(
+                (long)Math.Round(Math.Max(0.1, totalDuration) * OutSampleRate),
+                1L,
+                maxAllowedFrames);
+            int totalDataBytes = (int)(totalFrames * BytesPerFrame);
+
+            await using var outFs = new FileStream(outDubWav, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+            WriteWavHeader(outFs, OutSampleRate, OutChannels, totalDataBytes);
+
+            var mixAcc = new int[ChunkFrames * OutChannels];
+            var outBuf = new byte[ChunkFrames * BytesPerFrame];
+            var readBuf = new byte[65536];
+
+            for (long chunkStart = 0; chunkStart < totalFrames; chunkStart += ChunkFrames)
+            {
+                ct.ThrowIfCancellationRequested();
+                int curFrames = (int)Math.Min(ChunkFrames, totalFrames - chunkStart);
+                long chunkEnd = chunkStart + curFrames;
+                Array.Clear(mixAcc, 0, curFrames * OutChannels);
+
+                foreach (var slice in slices)
+                {
+                    long segStart = slice.StartFrame;
+                    long segEnd = segStart + slice.FrameCount;
+                    if (segEnd <= chunkStart || segStart >= chunkEnd)
+                        continue;
+
+                    long overlapStart = Math.Max(chunkStart, segStart);
+                    long overlapEnd = Math.Min(chunkEnd, segEnd);
+                    int framesToMix = (int)(overlapEnd - overlapStart);
+                    if (framesToMix <= 0) continue;
+
+                    long srcFrameOffset = overlapStart - segStart;
+                    int dstFrameOffset = (int)(overlapStart - chunkStart);
+                    int srcBytesPerFrame = slice.Channels * 2;
+
+                    using var segFs = new FileStream(slice.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    segFs.Seek(slice.DataOffset + srcFrameOffset * srcBytesPerFrame, SeekOrigin.Begin);
+
+                    int framesRemaining = framesToMix;
+                    int dstIdx = dstFrameOffset * OutChannels;
+                    while (framesRemaining > 0)
+                    {
+                        int maxFramesInBuf = readBuf.Length / srcBytesPerFrame;
+                        int batchFrames = Math.Min(framesRemaining, maxFramesInBuf);
+                        int bytesRead = ReadUpTo(segFs, readBuf, batchFrames * srcBytesPerFrame);
+                        int actualFrames = bytesRead / srcBytesPerFrame;
+                        if (actualFrames <= 0) break;
+
+                        if (slice.Channels == 2)
+                        {
+                            for (int f = 0; f < actualFrames; f++)
+                            {
+                                int b = f * 4;
+                                short sL = (short)(readBuf[b] | (readBuf[b + 1] << 8));
+                                short sR = (short)(readBuf[b + 2] | (readBuf[b + 3] << 8));
+                                mixAcc[dstIdx++] += sL;
+                                mixAcc[dstIdx++] += sR;
+                            }
+                        }
+                        else
+                        {
+                            for (int f = 0; f < actualFrames; f++)
+                            {
+                                int b = f * 2;
+                                short sMono = (short)(readBuf[b] | (readBuf[b + 1] << 8));
+                                mixAcc[dstIdx++] += sMono;
+                                mixAcc[dstIdx++] += sMono;
+                            }
+                        }
+
+                        framesRemaining -= actualFrames;
+                    }
+                }
+
+                int totalSamples = curFrames * OutChannels;
+                for (int i = 0; i < totalSamples; i++)
+                {
+                    int clamped = Math.Clamp(mixAcc[i], short.MinValue, short.MaxValue);
+                    int b = i * 2;
+                    outBuf[b] = (byte)(clamped & 0xFF);
+                    outBuf[b + 1] = (byte)((clamped >> 8) & 0xFF);
+                }
+
+                await outFs.WriteAsync(outBuf.AsMemory(0, curFrames * BytesPerFrame), ct);
+            }
+        }
+        finally
         {
-            var seg = validSegs[i];
-            var inputIdx = i + 1;
-            args.Add("-i");
-            args.Add(Path.Combine(workspaceDir, seg.AudioFile!));
+            foreach (var tmp in tempConvertedFiles)
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+    }
 
-            var delayMs = Math.Max(0, (int)Math.Round(seg.Start * 1000));
-            filterLines.Add($"[{inputIdx}:a]adelay={delayMs}:all=1[a{inputIdx}]");
-            mixInputs.Append($"[a{inputIdx}]");
+    private static bool TryInspectPcm16Wav(
+        string wavPath,
+        int expectedSampleRate,
+        out int channels,
+        out long dataOffset,
+        out int frameCount)
+    {
+        channels = 0;
+        dataOffset = 0;
+        frameCount = 0;
+
+        try
+        {
+            using var fs = new FileStream(wavPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (fs.Length < 44) return false;
+
+            using var br = new BinaryReader(fs);
+            var riff = Encoding.ASCII.GetString(br.ReadBytes(4));
+            _ = br.ReadInt32();
+            var wave = Encoding.ASCII.GetString(br.ReadBytes(4));
+            if (riff != "RIFF" || wave != "WAVE") return false;
+
+            short audioFormat = 0;
+            short bitsPerSample = 0;
+            int sampleRate = 0;
+
+            while (fs.Position + 8 <= fs.Length)
+            {
+                var chunkId = Encoding.ASCII.GetString(br.ReadBytes(4));
+                int chunkSize = br.ReadInt32();
+                if (chunkSize < 0) return false;
+
+                if (chunkId == "fmt ")
+                {
+                    if (chunkSize < 16 || fs.Position + chunkSize > fs.Length) return false;
+                    long nextPos = fs.Position + chunkSize + (chunkSize & 1);
+                    audioFormat = br.ReadInt16();
+                    channels = br.ReadInt16();
+                    sampleRate = br.ReadInt32();
+                    _ = br.ReadInt32(); // byteRate
+                    _ = br.ReadInt16(); // blockAlign
+                    bitsPerSample = br.ReadInt16();
+                    fs.Position = Math.Min(nextPos, fs.Length);
+                }
+                else if (chunkId == "data")
+                {
+                    if (audioFormat != 1 ||
+                        bitsPerSample != 16 ||
+                        sampleRate != expectedSampleRate ||
+                        channels is not (1 or 2))
+                    {
+                        return false;
+                    }
+
+                    dataOffset = fs.Position;
+                    int availBytes = (int)Math.Min((long)chunkSize, fs.Length - fs.Position);
+                    frameCount = availBytes / (channels * 2);
+                    return frameCount > 0;
+                }
+                else
+                {
+                    long skip = (long)chunkSize + (chunkSize & 1);
+                    if (fs.Position + skip > fs.Length) break;
+                    fs.Position += skip;
+                }
+            }
+        }
+        catch
+        {
+            return false;
         }
 
-        filterLines.Add($"{mixInputs}amix=inputs={validSegs.Count + 1}:duration=first:normalize=0[dub]");
+        return false;
+    }
 
-        var filterScriptPath = Path.Combine(workspaceDir, "build_dub_filter.txt");
-        await File.WriteAllTextAsync(filterScriptPath, string.Join(";\n", filterLines), new UTF8Encoding(false), ct);
+    private static void WriteWavHeader(Stream stream, int sampleRate, int channels, int dataBytes)
+    {
+        using var bw = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
+        int blockAlign = channels * 2;
+        bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+        bw.Write(36 + dataBytes);
+        bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+        bw.Write(Encoding.ASCII.GetBytes("fmt "));
+        bw.Write(16);
+        bw.Write((short)1); // PCM
+        bw.Write((short)channels);
+        bw.Write(sampleRate);
+        bw.Write(sampleRate * blockAlign);
+        bw.Write((short)blockAlign);
+        bw.Write((short)16);
+        bw.Write(Encoding.ASCII.GetBytes("data"));
+        bw.Write(dataBytes);
+    }
 
-        args.AddRange(new[]
+    private static int ReadUpTo(Stream stream, byte[] buffer, int count)
+    {
+        int total = 0;
+        while (total < count)
         {
-            "-/filter_complex", filterScriptPath,
-            "-map", "[dub]", "-ar", "44100", "-ac", "2",
-            outDubWav
-        });
-
-        await RunProcessAsync(_ffmpegPath, args.ToArray(), ct);
+            int read = stream.Read(buffer, total, count - total);
+            if (read <= 0) break;
+            total += read;
+        }
+        return total;
     }
 
     public async Task ExportFinalVideoAsync(
@@ -431,7 +656,8 @@ public class FfmpegService
         string? burnSubtitleAssPath = null,
         CancellationToken ct = default,
         IEnumerable<VideoClipItem>? videoClips = null,
-        ExportOptions? exportOptions = null)
+        ExportOptions? exportOptions = null,
+        PixelBox? cropBox = null)
     {
         var opts = exportOptions ?? new ExportOptions();
         var hasOrigAudio = await HasAudioStreamAsync(sourceVideo, ct);
@@ -456,7 +682,10 @@ public class FfmpegService
                     || (sourceDuration > 0 && Math.Abs(single.SourceEnd - sourceDuration) > 0.05)
                     || Math.Abs(single.Speed - 1.0) > 0.005
                     || single.IsFlippedH
-                    || single.IsMuted;
+                    || single.IsMuted
+                    || Math.Abs(single.Volume - 1.0) > 0.01
+                    || single.FadeInSec > 0.02
+                    || single.FadeOutSec > 0.02;
             }
         }
 
@@ -465,6 +694,7 @@ public class FfmpegService
             && File.Exists(separatedBgmWav);
         bool hasDub = !string.IsNullOrWhiteSpace(dubWav) && File.Exists(dubWav);
         bool hasBlur = blurBox != null && blurBox.Width >= 8 && blurBox.Height >= 8;
+        bool hasCrop = cropBox != null && cropBox.Width >= 32 && cropBox.Height >= 32;
         bool hasHardSub = !string.IsNullOrWhiteSpace(burnSubtitleAssPath) && File.Exists(burnSubtitleAssPath);
         bool hasResize = opts.TargetResolution > 0;
         bool hasCustomFps = opts.TargetFps > 0;
@@ -499,7 +729,7 @@ public class FfmpegService
                 aOrigLabel = "[a_edited]";
         }
 
-        // 2. Lớp làm mờ xóa phụ đề gốc (áp trước khi scale để giữ chuẩn tọa độ pixel)
+        // 2. Lớp làm mờ xóa phụ đề gốc (áp trước khi crop/scale để giữ chuẩn tọa độ pixel gốc)
         if (hasBlur)
         {
             int blurRadius = Math.Clamp(Math.Min(blurBox!.Width, blurBox.Height) / 5, 1, 10);
@@ -508,6 +738,17 @@ public class FfmpegService
                 $"[vblursrc]crop={blurBox.Width}:{blurBox.Height}:{blurBox.X}:{blurBox.Y},boxblur={blurRadius}:2[vblurred];" +
                 $"[vbase][vblurred]overlay={blurBox.X}:{blurBox.Y}[vblurdone]");
             vCurrent = "[vblurdone]";
+        }
+
+        // 2b. Cắt khung hình (Crop) theo vùng người dùng chọn, làm tròn chẵn cho yuv420p
+        if (hasCrop)
+        {
+            int cw = Math.Max(2, (cropBox!.Width / 2) * 2);
+            int ch = Math.Max(2, (cropBox.Height / 2) * 2);
+            int cx = Math.Max(0, (cropBox.X / 2) * 2);
+            int cy = Math.Max(0, (cropBox.Y / 2) * 2);
+            filters.Add($"{vCurrent}crop={cw}:{ch}:{cx}:{cy},setsar=1[vcropped]");
+            vCurrent = "[vcropped]";
         }
 
         // 3. Đổi độ phân giải (tính theo cạnh ngắn để giữ đúng cả 16:9 ngang & 9:16 dọc)
@@ -572,13 +813,14 @@ public class FfmpegService
             audioMap = "[aout]";
         }
 
-        // Ghi script bộ lọc dùng cú pháp -/filter_complex tương thích FFmpeg 9.1
+        // Ghi script bộ lọc ra thư mục Temp (tránh để sót file rác cạnh video xuất) & tự dự phòng cho FFmpeg < 7.1
+        string? filterScriptPath = null;
+        int filterFlagIdx = -1;
         if (filters.Count > 0)
         {
-            var scriptDir = Path.GetDirectoryName(outMp4) ?? Path.GetTempPath();
-            Directory.CreateDirectory(scriptDir);
-            var filterScriptPath = Path.Combine(scriptDir, "export_filter.txt");
+            filterScriptPath = Path.Combine(Path.GetTempPath(), $"dubstudio_export_filter_{Guid.NewGuid():N}.txt");
             await File.WriteAllTextAsync(filterScriptPath, string.Join(";\n", filters), new UTF8Encoding(false), ct);
+            filterFlagIdx = inputs.Count;
             inputs.AddRange(new[] { "-/filter_complex", filterScriptPath });
         }
 
@@ -604,9 +846,31 @@ public class FfmpegService
         if (ext is ".mp4" or ".mov")
             inputs.AddRange(new[] { "-movflags", "+faststart" });
 
+        var outDir = Path.GetDirectoryName(outMp4);
+        if (!string.IsNullOrWhiteSpace(outDir))
+            Directory.CreateDirectory(outDir);
+
         inputs.Add(outMp4);
 
-        await RunProcessAsync(_ffmpegPath, inputs.ToArray(), ct);
+        try
+        {
+            await RunProcessAsync(_ffmpegPath, inputs.ToArray(), ct);
+        }
+        catch (InvalidOperationException ex) when (
+            filterFlagIdx >= 0 &&
+            (ex.Message.Contains("/filter_complex", StringComparison.OrdinalIgnoreCase) ||
+             ex.Message.Contains("Unrecognized option", StringComparison.OrdinalIgnoreCase)))
+        {
+            inputs[filterFlagIdx] = "-filter_complex_script";
+            await RunProcessAsync(_ffmpegPath, inputs.ToArray(), ct);
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(filterScriptPath))
+            {
+                try { if (File.Exists(filterScriptPath)) File.Delete(filterScriptPath); } catch { }
+            }
+        }
     }
 
     private static void AppendVideoCodecArgs(List<string> args, ExportOptions opts)
@@ -660,6 +924,9 @@ public class FfmpegService
             double srcStart = Math.Max(0, clip.SourceStart);
             double srcEnd = Math.Max(srcStart + 0.05, clip.SourceEnd);
             double speed = Math.Clamp(clip.Speed, 0.25, 4.0);
+            double clipDur = Math.Max(0.1, (srcEnd - srcStart) / speed);
+            double fadeIn = Math.Clamp(clip.FadeInSec, 0, clipDur * 0.5);
+            double fadeOut = Math.Clamp(clip.FadeOutSec, 0, clipDur * 0.5);
 
             string sStart = Inv(srcStart);
             string sEnd = Inv(srcEnd);
@@ -669,6 +936,10 @@ public class FfmpegService
                 vf.Append($",setpts={Inv(1.0 / speed, "0.#####")}*PTS");
             if (clip.IsFlippedH)
                 vf.Append(",hflip");
+            if (fadeIn > 0.02)
+                vf.Append($",fade=t=in:st=0:d={Inv(fadeIn, "0.00")}");
+            if (fadeOut > 0.02)
+                vf.Append($",fade=t=out:st={Inv(Math.Max(0, clipDur - fadeOut), "0.00")}:d={Inv(fadeOut, "0.00")}");
             vf.Append($",setsar=1[vc{i}]");
             filters.Add(vf.ToString());
 
@@ -679,8 +950,22 @@ public class FfmpegService
                 var af = new StringBuilder($"{aIn}atrim=start={sStart}:end={sEnd},asetpts=PTS-STARTPTS");
                 if (Math.Abs(speed - 1.0) > 0.001)
                     AppendAtempoChain(af, speed);
-                if (clip.IsMuted)
+
+                double clipVol = clip.IsMuted ? 0.0 : Math.Clamp(clip.Volume, 0.0, 2.0);
+                if (clipVol <= 0.001)
+                {
                     af.Append(",volume=0");
+                }
+                else
+                {
+                    if (Math.Abs(clipVol - 1.0) > 0.01)
+                        af.Append($",volume={Inv(clipVol, "0.00")}");
+                    if (fadeIn > 0.02)
+                        af.Append($",afade=t=in:st=0:d={Inv(fadeIn, "0.00")}");
+                    if (fadeOut > 0.02)
+                        af.Append($",afade=t=out:st={Inv(Math.Max(0, clipDur - fadeOut), "0.00")}:d={Inv(fadeOut, "0.00")}");
+                }
+
                 af.Append($",aformat=sample_rates=44100:channel_layouts=stereo[ac{i}]");
                 filters.Add(af.ToString());
 

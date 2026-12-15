@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using DubStudio.Core.Interfaces;
+using DubStudio.Engines.Media;
 using MathNet.Numerics;
 using MathNet.Numerics.IntegralTransforms;
 using Microsoft.ML.OnnxRuntime;
@@ -51,7 +52,14 @@ public class OnnxVocalSeparator : IAudioSeparator
         var vocalsPath = Path.Combine(outputDir, "vocals.wav");
         var bgmPath = Path.Combine(outputDir, "bgm.wav");
 
-        progress?.Report("Đang chuẩn hóa âm thanh 44.1 kHz Stereo để tách nhạc nền...");
+        if (File.Exists(bgmPath) && new FileInfo(bgmPath).Length > 1024 &&
+            File.Exists(vocalsPath) && new FileInfo(vocalsPath).Length > 1024)
+        {
+            progress?.Report("Đã có sẵn bản nhạc nền 44.1 kHz Stereo, tái sử dụng ngay...");
+            return new SeparatedAudioResult(vocalsPath, bgmPath);
+        }
+
+        progress?.Report("Đang chuẩn hóa âm thanh 44.1 kHz Stereo từ video gốc để tách nhạc nền...");
         await ConvertTo44kStereoWavAsync(inputAudioPath, temp44kWav, ct);
 
         try
@@ -379,19 +387,6 @@ public class OnnxVocalSeparator : IAudioSeparator
         bw.Write(buf);
     }
 
-    private static string ResolveFfmpegPath(string? configured)
-    {
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
-            return configured;
-
-        var bundled = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe");
-        if (File.Exists(bundled)) return bundled;
-
-        var localData = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DubStudio", "ffmpeg", "bin", "ffmpeg.exe");
-        if (File.Exists(localData)) return localData;
-
-        return "ffmpeg";
-    }
+    private static string ResolveFfmpegPath(string? configured) =>
+        FfmpegService.ResolveExecutablePath(configured, "ffmpeg");
 }

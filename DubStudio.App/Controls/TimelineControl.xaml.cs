@@ -347,8 +347,12 @@ public partial class TimelineControl : UserControl
                 filmContainer.Children.Add(stripPanel);
             }
 
-            // Nhãn "Main Video 01:05" + huy hiệu lật ngang / tắt tiếng
-            string flags = (clip.IsFlippedH ? " ↔" : "") + (clip.IsMuted || origTrackMuted ? " 🔇" : "");
+            // Nhãn "Main Video 01:05" + huy hiệu lật ngang / tắt tiếng / âm lượng / fade
+            string volFlag = (clip.IsMuted || origTrackMuted)
+                ? " 🔇"
+                : (Math.Abs(clip.Volume - 1.0) > 0.02 ? $" {clip.Volume * 100:0}%" : "");
+            string fadeFlag = (clip.FadeInSec > 0.02 || clip.FadeOutSec > 0.02) ? " ◐" : "";
+            string flags = (clip.IsFlippedH ? " ↔" : "") + volFlag + fadeFlag;
             var badge = new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(195, 14, 14, 18)),
@@ -367,6 +371,30 @@ public partial class TimelineControl : UserControl
                 }
             };
             filmContainer.Children.Add(badge);
+
+            // Vạch xiên báo hiệu vùng Fade In / Fade Out trên đầu clip
+            if (clip.FadeInSec > 0.02)
+            {
+                double fiW = Math.Clamp(clip.FadeInSec * _pixelsPerSecond, 6, clipWidth * 0.5);
+                var fiPoly = new Polygon
+                {
+                    Points = new PointCollection { new Point(0, 0), new Point(fiW, 0), new Point(0, 34) },
+                    Fill = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)),
+                    IsHitTestVisible = false
+                };
+                filmContainer.Children.Add(fiPoly);
+            }
+            if (clip.FadeOutSec > 0.02)
+            {
+                double foW = Math.Clamp(clip.FadeOutSec * _pixelsPerSecond, 6, clipWidth * 0.5);
+                var foPoly = new Polygon
+                {
+                    Points = new PointCollection { new Point(clipWidth - foW, 0), new Point(clipWidth, 0), new Point(clipWidth, 34) },
+                    Fill = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)),
+                    IsHitTestVisible = false
+                };
+                filmContainer.Children.Add(foPoly);
+            }
             Grid.SetRow(filmContainer, 0);
             clipGrid.Children.Add(filmContainer);
 
@@ -397,9 +425,17 @@ public partial class TimelineControl : UserControl
                     for (int b = 0; b < barCount; b++)
                     {
                         double x = b * barStep + 1.0;
-                        double srcSec = clip.SourceStart + (b / (double)barCount) * (clip.SourceEnd - clip.SourceStart);
+                        double frac = b / (double)barCount;
+                        double srcSec = clip.SourceStart + frac * (clip.SourceEnd - clip.SourceStart);
                         int pIdx = Math.Clamp((int)((srcSec / srcTotalDur) * peakTotal), 0, peakTotal - 1);
-                        double h = Math.Max(1.0, _project.WaveformPeaks[pIdx] * maxHalfH);
+                        double localSec = frac * clip.Duration;
+                        double envGain = Math.Clamp(clip.Volume, 0.0, 2.0);
+                        if (clip.FadeInSec > 0.02 && localSec < clip.FadeInSec)
+                            envGain *= Math.Clamp(localSec / clip.FadeInSec, 0.0, 1.0);
+                        if (clip.FadeOutSec > 0.02 && localSec > clip.Duration - clip.FadeOutSec)
+                            envGain *= Math.Clamp((clip.Duration - localSec) / clip.FadeOutSec, 0.0, 1.0);
+
+                        double h = Math.Clamp(_project.WaveformPeaks[pIdx] * envGain * maxHalfH, 0.8, maxHalfH + 1.5);
 
                         ctx.BeginFigure(new Point(x, centerY - h), false, false);
                         ctx.LineTo(new Point(x, centerY + h), true, false);
@@ -788,6 +824,25 @@ public partial class TimelineControl : UserControl
         AddItem("❐  Nhân đôi đoạn này", "duplicate_clip");
         AddItem(clip.IsFlippedH ? "↔  Hủy lật ngang đoạn này" : "↔  Lật ngang gương đoạn này", "flip_clip");
         AddItem(clip.IsMuted ? "🔊  Bật lại tiếng đoạn này" : "🔇  Tắt tiếng riêng đoạn này", "mute_clip");
+
+        var volMenu = new MenuItem { Header = $"🎚  Âm lượng đoạn này ({clip.Volume * 100:0}%)", Foreground = Brushes.White };
+        foreach (var (lbl, act) in new[] { ("50% (Nhỏ)", "vol_50"), ("100% (Gốc)", "vol_100"), ("150% (To rõ)", "vol_150"), ("200% (Khuếch đại)", "vol_200") })
+        {
+            var sub = new MenuItem { Header = lbl, Foreground = Brushes.White };
+            sub.Click += (_, _) => VideoClipActionRequested?.Invoke(this, (clip, act));
+            volMenu.Items.Add(sub);
+        }
+        menu.Items.Add(volMenu);
+
+        var fadeMenu = new MenuItem { Header = "🌗  Hiệu ứng rõ/mờ dần (Fade In/Out)", Foreground = Brushes.White };
+        foreach (var (lbl, act) in new[] { ("Tắt Fade (0s)", "fade_0"), ("Chuyển mượt nhẹ (0.5s)", "fade_05"), ("Chuẩn (1.0s)", "fade_10"), ("Điện ảnh (1.5s)", "fade_15") })
+        {
+            var sub = new MenuItem { Header = lbl, Foreground = Brushes.White };
+            sub.Click += (_, _) => VideoClipActionRequested?.Invoke(this, (clip, act));
+            fadeMenu.Items.Add(sub);
+        }
+        menu.Items.Add(fadeMenu);
+
         AddItem("🔗  Gộp với đoạn liền kề phía sau", "merge_clip");
         menu.Items.Add(new Separator());
         AddItem("🗑  Xóa đoạn video này", "delete_clip");

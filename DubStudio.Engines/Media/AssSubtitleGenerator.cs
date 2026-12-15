@@ -79,14 +79,14 @@ public static class AssSubtitleGenerator
     }
 
     /// <summary>
-    /// Chuẩn hóa đường dẫn file .ass cho bộ lọc FFmpeg trên Windows (tránh lỗi dấu ':' ổ đĩa và dấu '\').
+    /// Chuẩn hóa đường dẫn file .ass cho bộ lọc FFmpeg trên Windows (hỗ trợ cả dấu ':' ổ đĩa, '\', dấu nháy đơn và ký tự đặc biệt).
     /// </summary>
     public static string EscapePathForFfmpegFilter(string filePath)
     {
         return filePath
             .Replace("\\", "/")
-            .Replace(":", "\\:")
-            .Replace("'", "\\'");
+            .Replace("'", "'\\\\\\''")
+            .Replace(":", "\\:");
     }
 
     private static string FormatAssTime(double seconds)

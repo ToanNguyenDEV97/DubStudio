@@ -40,6 +40,7 @@ public class ExportOptions
     public bool BurnSubtitles { get; set; } = true;
     public bool ExportSrt { get; set; } = true;
     public bool ApplyBlurBox { get; set; } = true;
+    public bool ApplyCrop { get; set; } = true;
     public bool OpenFolderAfterExport { get; set; } = true;
 
     public string GetFullVideoPath()

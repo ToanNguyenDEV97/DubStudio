@@ -15,7 +15,8 @@ public partial class App : Application
         Engine.Start(new EngineConfig
         {
             FFmpegPath = ffmpegDir,
-            UIRefresh = false
+            UIRefresh = true,
+            UIRefreshInterval = 30
         });
     }
 }

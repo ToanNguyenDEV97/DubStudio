@@ -32,9 +32,14 @@ public static class LocalTtsClient
             Directory.CreateDirectory(dir);
 
         var protocol = (config.LocalTtsProtocol ?? "OpenAiCompatible").Trim();
-        var effectiveVoice = !string.IsNullOrWhiteSpace(config.LocalTtsVoice)
-            ? config.LocalTtsVoice.Trim()
-            : (string.IsNullOrWhiteSpace(voiceOverride) ? "alloy" : voiceOverride.Trim());
+        var configuredVoice = string.IsNullOrWhiteSpace(config.LocalTtsVoice) ? "alloy" : config.LocalTtsVoice.Trim();
+        var cleanOverride = voiceOverride?.Trim();
+        bool hasExplicitOverride =
+            !string.IsNullOrWhiteSpace(cleanOverride) &&
+            !string.Equals(cleanOverride, "default", StringComparison.OrdinalIgnoreCase) &&
+            !cleanOverride.EndsWith("Neural", StringComparison.OrdinalIgnoreCase);
+
+        var effectiveVoice = hasExplicitOverride ? cleanOverride! : configuredVoice;
 
         switch (protocol.ToLowerInvariant())
         {

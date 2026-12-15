@@ -279,7 +279,10 @@ public partial class BatchQueueWindow : Window
             BurnSubtitles = ChkBurnSubtitles.IsChecked == true,
             SubtitleStyle = _baseOptions.SubtitleStyle,
             ExportDirectory = TxtExportDir.Text.Trim(),
-            ContinueOnError = ChkContinueOnError.IsChecked == true
+            ContinueOnError = ChkContinueOnError.IsChecked == true,
+            EnableSpeakerDiarization = _baseOptions.EnableSpeakerDiarization,
+            MergeShortSentences = _baseOptions.MergeShortSentences,
+            MultiVoiceMode = _baseOptions.MultiVoiceMode
         };
 
         SetRunningUi(true);

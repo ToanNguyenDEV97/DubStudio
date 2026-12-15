@@ -196,6 +196,13 @@ public class DubbingPipeline
             return;
         }
 
+        if (_translator is OpenAiCompatibleTranslator oaiTrans &&
+            oaiTrans.IsLocalOllamaEndpoint &&
+            OllamaLocalManager.IsInstalled)
+        {
+            await OllamaLocalManager.EnsureServerRunningAsync(progress, ct);
+        }
+
         // Bước 1: Chỉ gửi 5 khung hình 1 lần duy nhất nếu chưa có Hồ sơ phim
         if (string.IsNullOrWhiteSpace(project.FilmProfile))
         {
@@ -419,6 +426,13 @@ public class DubbingPipeline
             return 0;
         }
 
+        if (_translator is OpenAiCompatibleTranslator oaiShorten &&
+            oaiShorten.IsLocalOllamaEndpoint &&
+            OllamaLocalManager.IsInstalled)
+        {
+            await OllamaLocalManager.EnsureServerRunningAsync(progress, ct);
+        }
+
         progress?.Report($"Phát hiện {overflows.Count} câu tràn khung, đang gọi AI rút gọn...");
         var shortenedMap = await _translator.ShortenOverflowSegmentsAsync(
             overflows, BuildCombinedContext(project), progress, ct);
@@ -472,6 +486,17 @@ public class DubbingPipeline
         return remaining;
     }
 
+    public Dictionary<string, string> AssignVoicesForSegments(
+        ProjectData project,
+        string defaultVoiceId,
+        bool multiVoiceMode)
+    {
+        var voices = _ttsProvider.GetAvailableVoices();
+        var map = SpeakerVoiceAssigner.AssignVoices(project.Segments, voices, defaultVoiceId, multiVoiceMode);
+        SaveProjectSafe(project);
+        return map;
+    }
+
     private static int ResolveTtsConcurrency(int configured)
     {
         if (configured > 0)
@@ -490,7 +515,10 @@ public class DubbingPipeline
             || Math.Abs(single.SourceEnd - project.VideoDuration) > 0.05
             || Math.Abs(single.Speed - 1.0) > 0.005
             || single.IsFlippedH
-            || single.IsMuted;
+            || single.IsMuted
+            || Math.Abs(single.Volume - 1.0) > 0.01
+            || single.FadeInSec > 0.02
+            || single.FadeOutSec > 0.02;
     }
 
     public async Task<(string OutputVideo, string OutputSrt)> ExportVideoAsync(
@@ -530,20 +558,28 @@ public class DubbingPipeline
         double effectiveDubVol = exportOptions?.DubVolume ?? dubVolume;
         bool effectiveBurnSub = exportOptions?.BurnSubtitles ?? burnSubtitles;
         bool effectiveApplyBlur = exportOptions?.ApplyBlurBox ?? project.BlurEnabled;
+        bool effectiveApplyCrop = (exportOptions?.ApplyCrop ?? true) && (project.Crop?.HasEffectiveCrop == true);
         bool effectiveExportSrt = exportOptions?.ExportSrt ?? true;
 
         string? bgmPath = null;
-        if (!isVideoEdited)
+        if (!isVideoEdited &&
+            File.Exists(project.SourceVideo) &&
+            await _ffmpeg.HasAudioStreamAsync(project.SourceVideo, ct))
         {
             progress?.Report("Đang kiểm tra bộ tách âm thanh...");
             var sep = await _separator.SeparateAsync(
-                Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav"),
+                project.SourceVideo,
                 Path.Combine(project.WorkspaceDir, "audio"),
                 progress,
                 ct);
             bgmPath = sep.BgmPath;
-            if (!string.IsNullOrWhiteSpace(bgmPath) && File.Exists(bgmPath) && effectiveOrigVol > 0.01)
+            if (exportOptions == null &&
+                !string.IsNullOrWhiteSpace(bgmPath) &&
+                File.Exists(bgmPath) &&
+                effectiveOrigVol > 0.01)
+            {
                 effectiveOrigVol = Math.Max(effectiveOrigVol, 0.70);
+            }
         }
 
         progress?.Report("Đang ghép track lồng tiếng vào đúng từng mốc thời gian...");
@@ -559,6 +595,24 @@ public class DubbingPipeline
             blurBox = new PixelBox(bx, by, bw, bh);
         }
 
+        PixelBox? cropBox = null;
+        int subRefWidth = project.VideoWidth;
+        int subRefHeight = project.VideoHeight;
+        if (effectiveApplyCrop && project.Crop != null && project.VideoWidth > 0 && project.VideoHeight > 0)
+        {
+            int cx = Math.Clamp((int)Math.Round(project.Crop.X * project.VideoWidth), 0, Math.Max(0, project.VideoWidth - 32));
+            int cy = Math.Clamp((int)Math.Round(project.Crop.Y * project.VideoHeight), 0, Math.Max(0, project.VideoHeight - 32));
+            int cw = Math.Clamp((int)Math.Round(project.Crop.Width * project.VideoWidth), 32, project.VideoWidth - cx);
+            int ch = Math.Clamp((int)Math.Round(project.Crop.Height * project.VideoHeight), 32, project.VideoHeight - cy);
+            cw = Math.Max(2, (cw / 2) * 2);
+            ch = Math.Max(2, (ch / 2) * 2);
+            cx = Math.Max(0, (cx / 2) * 2);
+            cy = Math.Max(0, (cy / 2) * 2);
+            cropBox = new PixelBox(cx, cy, cw, ch);
+            subRefWidth = cw;
+            subRefHeight = ch;
+        }
+
         string? assPathToBurn = null;
         if (effectiveBurnSub && project.Segments.Count > 0 && (subtitleStyle == null || subtitleStyle.IsVisible))
         {
@@ -566,8 +620,8 @@ public class DubbingPipeline
             await AssSubtitleGenerator.WriteFromSegmentsAsync(
                 project.Segments,
                 outAss,
-                project.VideoWidth,
-                project.VideoHeight,
+                subRefWidth,
+                subRefHeight,
                 subtitleStyle,
                 ct);
             assPathToBurn = outAss;
@@ -586,7 +640,8 @@ public class DubbingPipeline
             assPathToBurn,
             ct,
             videoClips: project.VideoClips,
-            exportOptions: exportOptions);
+            exportOptions: exportOptions,
+            cropBox: cropBox);
 
         if (effectiveExportSrt && project.Segments.Count > 0)
             await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct);
