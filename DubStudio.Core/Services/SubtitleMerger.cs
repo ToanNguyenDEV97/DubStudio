@@ -6,12 +6,11 @@ public static class SubtitleMerger
 {
     private static readonly char[] SentenceEnders = { '.', '?', '!', '。', '？', '！', '…' };
     private static readonly char[] ContinuationEnders = { ',', '，', '、', ';', '；', ':', '：', '-' };
-
     public static List<SegmentItem> MergeShortSegments(
         IReadOnlyList<SegmentItem> rawSegments,
-        double maxGapSeconds = 0.55,
-        double maxDurationSeconds = 7.2,
-        int maxCharacters = 115)
+        double maxGapSeconds = 0.35,
+        double maxDurationSeconds = 4.6,
+        int maxCharacters = 78)
     {
         if (rawSegments.Count <= 1)
             return rawSegments.ToList();
@@ -31,6 +30,8 @@ public static class SubtitleMerger
             }
 
             double gap = raw.Start - current.End;
+            double currentDur = Math.Max(0, current.End - current.Start);
+            double rawDur = Math.Max(0, raw.End - raw.Start);
             double combinedDur = Math.Max(current.End, raw.End) - current.Start;
             string combinedText = JoinText(current.OriginalText, text);
 
@@ -43,22 +44,39 @@ public static class SubtitleMerger
             bool nextStartsLowercase = StartsWithLowercaseAsciiLetter(text);
             bool explicitGrammaticalContinuation = !prevEnded && (prevEndsWithComma || nextStartsLowercase);
 
-            // Khi câu trước kết thúc bằng dấu phẩy hoặc câu sau bắt đầu bằng chữ thường (vế câu bị cắt đôi trên 2 khung OCR),
-            // cho phép khoảng nghỉ tới 0.90s (tương đương 2 khung chuyển tiếp OCR) và hàn gắn kể cả khi bộ tách người nói gán lệch nhãn trên nền nhạc
+            bool isCjk = IsPredominantlyCjk(combinedText);
+
+            // Chỉ gộp khi có dấu hiệu nối vế rõ ràng, HOẶC ít nhất một trong hai đoạn là mảnh cụt
+            bool currentIsShortFragment = isCjk
+                ? (currentDur < 1.9 || current.OriginalText.Length <= 8)
+                : (currentDur < 1.9 || current.OriginalText.Length <= 28);
+
+            bool nextIsTinyFragment = isCjk
+                ? (rawDur < 1.2 || text.Length <= 5)
+                : (rawDur < 1.2 || text.Length <= 16);
+
+            bool shouldMergeByFragment = explicitGrammaticalContinuation || currentIsShortFragment || nextIsTinyFragment;
+
             double allowedGap = explicitGrammaticalContinuation
-                ? Math.Max(maxGapSeconds, 0.90)
+                ? Math.Max(maxGapSeconds, 0.60)
                 : maxGapSeconds;
 
-            bool speakerCompatible = sameSpeaker || (explicitGrammaticalContinuation && gap <= 0.80 && combinedDur <= 5.8);
-            bool withinCharLimit = IsPredominantlyCjk(combinedText)
-                ? combinedText.Length <= 38
+            double allowedDur = explicitGrammaticalContinuation
+                ? Math.Max(maxDurationSeconds, 5.2)
+                : maxDurationSeconds;
+
+            bool speakerCompatible = sameSpeaker || (explicitGrammaticalContinuation && gap <= 0.55 && combinedDur <= 4.8);
+            int cjkLimit = explicitGrammaticalContinuation ? 26 : 22;
+            bool withinCharLimit = isCjk
+                ? combinedText.Length <= cjkLimit
                 : combinedText.Length <= maxCharacters;
 
             if (speakerCompatible &&
+                shouldMergeByFragment &&
                 !prevEnded &&
                 gap >= -0.08 &&
                 gap <= allowedGap &&
-                combinedDur <= maxDurationSeconds &&
+                combinedDur <= allowedDur &&
                 withinCharLimit)
             {
                 current.End = Math.Round(Math.Max(current.End, raw.End), 3);

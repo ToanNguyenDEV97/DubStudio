@@ -1098,7 +1098,8 @@ public class FfmpegService
         double expectedTotalDurationSec = 0,
         string? customBgmPath = null,
         double customBgmVolume = 0.18,
-        bool customBgmAutoDuck = true)
+        bool customBgmAutoDuck = true,
+        IReadOnlyList<(double Start, double End)>? dialogueDuckWindows = null)
     {
         var opts = exportOptions ?? new ExportOptions();
         var hasOrigAudio = await HasAudioStreamAsync(sourceVideo, ct);
@@ -1421,11 +1422,23 @@ public class FfmpegService
         {
             filters.Add(
                 $"{dubSourceTag}volume={Inv(dubVolume, "0.00")},asplit=2[dub_sc][dub_mix];" +
-                $"{aOrigLabel}volume={Inv(origVolume, "0.00")}[orig];" +
-                "[orig][dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=250[ducked];" +
+                $"{aOrigLabel}volume={Inv(origVolume, "0.00")}[orig]");
+
+            string origForSidechain = "[orig]";
+            if (dialogueDuckWindows is { Count: > 0 })
+            {
+                var terms = dialogueDuckWindows.Select(w =>
+                    $"between(t,{Inv(Math.Max(0, w.Start))},{Inv(Math.Max(w.Start + 0.05, w.End))})");
+                filters.Add($"[orig]volume=volume=0.22:enable='{string.Join("+", terms)}'[orig_slot_duck]");
+                origForSidechain = "[orig_slot_duck]";
+            }
+
+            filters.Add(
+                $"{origForSidechain}[dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=35:release=550[ducked];" +
                 $"[ducked][dub_mix]amix=inputs=2:duration=first:normalize=0{baseMixOutLabel}");
             audioMap = baseMixOutLabel;
         }
+
         else if (hasOrigAudio)
         {
             filters.Add($"{aOrigLabel}volume={Inv(origVolume, "0.00")}{baseMixOutLabel}");
@@ -1812,7 +1825,7 @@ public class FfmpegService
             filters.Add(
                 $"{dubSrcTag}volume={Inv(dubVolume, "0.00")},asplit=2[dub_sc][dub_mix];" +
                 $"{baseAudioLabel}volume={Inv(origVolume, "0.00")}[orig];" +
-                "[orig][dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=250[ducked];" +
+                "[orig][dub_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=550[ducked];" +
                 $"[ducked][dub_mix]amix=inputs=2:duration=first:normalize=0{preOutLabel}");
             audioMap = preOutLabel;
         }

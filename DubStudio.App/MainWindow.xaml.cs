@@ -4326,12 +4326,15 @@ public partial class MainWindow : Window
             double audioDur = s.TtsDuration > 0 ? s.TtsDuration : s.SlotDuration;
             return timelineSec >= s.Start - 0.02 && timelineSec < s.Start + audioDur - 0.02;
         });
+        
+        bool insideOriginalSlot = _currentProject.Segments.Any(s =>
+            timelineSec >= s.Start - 0.05 && timelineSec <= s.End + 0.08);
 
         if (activeSeg == null)
         {
             if (_activeLiveDubSegmentId != -1)
                 StopLiveDubAudio();
-            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: false, timelineSec);
+            ApplyOriginalAudioVolume(activeClip, isDubSpeaking: insideOriginalSlot, timelineSec);
             return;
         }
 

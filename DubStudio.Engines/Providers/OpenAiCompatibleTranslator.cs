@@ -217,21 +217,23 @@ public class OpenAiCompatibleTranslator : IContextTranslator
 
             // 3. Gọn payload: bỏ trường trùng target_syllables, giữ target_units
             object BuildPayloadForSlice(IReadOnlyList<SegmentItem> slice) =>
-                slice.Select(s =>
+            slice.Select(s =>
+            {
+                int globalIdx = indexById.GetValueOrDefault(s.Id, 0);
+                var budget = TranslationBudgetHelper.ComputeLookAheadBudget(segments, globalIdx, langSpec);
+                int expectedFloor = EstimateExpectedMinUnits(s.OriginalText, langSpec.Code);
+                int minUnits = Math.Min(budget.TargetUnits, Math.Max(2, expectedFloor));
+                return new
                 {
-                    int globalIdx = indexById.GetValueOrDefault(s.Id, 0);
-                    var budget = TranslationBudgetHelper.ComputeLookAheadBudget(segments, globalIdx, langSpec);
-                    return new
-                    {
-                        id = s.Id,
-                        speaker = string.IsNullOrWhiteSpace(s.Speaker) ? null : s.Speaker,
-                        duration_sec = s.SlotDuration,
-                        gap_after_sec = budget.GapAfterSec,
-                        target_units = budget.TargetUnits,
-                        original_text = s.OriginalText
-                    };
-                }).ToList();
-
+                    id = s.Id,
+                    speaker = string.IsNullOrWhiteSpace(s.Speaker) ? null : s.Speaker,
+                    duration_sec = s.SlotDuration,
+                    gap_after_sec = budget.GapAfterSec,
+                    min_units = minUnits,
+                    target_units = budget.TargetUnits,
+                    original_text = s.OriginalText
+                };
+            }).ToList();
             // 4. Toàn bộ JsonSerializer.Serialize đều truyền RawUtf8Json để gửi thẳng tiếng Trung/Việt không bị \uXXXX
             var speakerNotes = speakerMemory.Count > 0
                 ? $"\nBảng nhân vật đã xác lập ở các lô trước (giữ nhất quán xưng hô 100%): " +
@@ -330,10 +332,36 @@ public class OpenAiCompatibleTranslator : IContextTranslator
         // Bản dịch chép nguyên xi bản gốc dài (>= 8 ký tự)
         if (o.Length >= 8 && string.Equals(o, t, StringComparison.OrdinalIgnoreCase))
             return true;
-
+        // Câu gốc dài nhưng AI tóm tắt lại quá cụt (< 45% lượng từ tối thiểu kỳ vọng)
+        int expectedMin = EstimateExpectedMinUnits(o, disallowCjk ? "vi" : "zh");
+        if (expectedMin >= 8)
+        {
+            int actualWords = t.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+            if (actualWords < Math.Max(4, (int)(expectedMin * 0.48)))
+                return true;
+        }
         return false;
     }
+    private static int EstimateExpectedMinUnits(string? original, string targetLang)
+    {
+        string o = (original ?? string.Empty).Trim();
+        if (o.Length == 0) return 1;
 
+        // Đếm chữ tượng hình (Trung/Nhật/Hàn)
+        int cjkCount = o.Count(ch =>
+            (ch >= '\u4E00' && ch <= '\u9FFF') ||
+            (ch >= '\u3040' && ch <= '\u30FF') ||
+            (ch >= '\uAC00' && ch <= '\uD7AF'));
+
+        if (cjkCount >= 6)
+            return (int)Math.Round(cjkCount * (targetLang == "vi" ? 0.85 : 0.70));
+
+        int wordCount = o.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        if (wordCount >= 6)
+            return (int)Math.Round(wordCount * 0.75);
+
+        return 1;
+    }
     private static string? ExtractResponseContent(string respText)
     {
         if (string.IsNullOrWhiteSpace(respText)) return null;

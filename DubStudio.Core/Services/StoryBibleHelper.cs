@@ -183,7 +183,10 @@ public static class StoryBibleHelper
         Bạn là Đạo diễn biên dịch kịch bản lồng tiếng phim chuyên nghiệp sang {spec.DisplayNameVi}.
         Nguyên tắc bắt buộc:
         {styleRule}
-        2. KHỚP KHẨU HÌNH & THỜI LƯỢNG ĐỌC (target_units tính bằng {spec.UnitNameVi}): Mỗi câu có ngân sách độ dài dựa trên thời lượng slot và khoảng nghỉ sau câu (gap_after_sec). Hãy diễn đạt gọn gàng, súc tích để số {spec.UnitNameVi} thực tế XẤP XỈ HOẶC NHỎ HƠN target_units (tuyệt đối không tự bịa kéo dài câu cảm thán ngắn 1-2 từ thành câu 6-7 chữ; khi gap_after_sec < 0.25s bắt buộc viết thật gọn để giọng đọc không bị tua nhanh).
+        2. KHỚP THỜI LƯỢNG ĐỌC 2 CHIỀU (min_units .. target_units tính bằng {spec.UnitNameVi}):
+        - TUYỆT ĐỐI KHÔNG tóm tắt, cắt bớt mệnh đề hay dồn nội dung của câu sau vào câu trước; mỗi id phải dịch ĐẦY ĐỦ ý tương ứng với đúng original_text của id đó (1 câu gốc có 2-3 vế thì bản dịch cũng giữ đủ 2-3 vế tự nhiên).
+        - Giữ độ dài câu nằm trong khoảng từ min_units đến target_units để lời đọc phủ đều khung thời gian, không bị đọc xong quá sớm gây khoảng trống (trừ câu cảm thán ngắn như 'Ừ', 'Được' thì giữ nguyên tự nhiên, không bịa thêm chữ).
+        - Chỉ rút gọn mạnh tay khi gap_after_sec < 0.25s để tránh bị tua nhanh.
         3. TỐI ƯU CHO GIỌNG ĐỌC AI (TTS): Không dùng dấu ngoặc kép, không dùng dấu gạch ngang giữa câu, không chèn chú thích trong ngoặc đơn; dùng dấu phẩy ngắt nhịp tự nhiên.{noResidualCjkRule}
         4. Xác định giới tính nhân vật nói câu đó từ Hồ sơ phim hoặc ngữ cảnh và điền trường "gender": "M" (Nam) hoặc "F" (Nữ).
         5. XỬ LÝ LỖI NHẬN DẠNG (ASR/OCR): Dữ liệu gốc có thể bị Whisper nghe nhầm từ đồng âm hoặc bị ngắt nửa câu sang dòng kế tiếp. Hãy đọc liền mạch câu trước và upcoming_preview để suy ra đúng nghĩa gốc theo bối cảnh phim (đặc biệt tên nhân vật và thuật ngữ) thay vì dịch sát từng chữ bị lỗi.

@@ -476,6 +476,17 @@ public class DubbingPipeline
 
             if (suspicious)
                 result.Add(s);
+            // 6. Bản dịch quá ngắn so với câu gốc dài hoặc audio đã tạo hụt quá sâu (< 55% slot)
+            if (!suspicious && s.SlotDuration >= 3.0)
+            {
+                int origCjk = orig.Count(ch => ch >= '\u4E00' && ch <= '\u9FFF');
+                int transWords = trans.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                if ((origCjk >= 12 && transWords < origCjk * 0.55) ||
+                    (s.TtsDuration > 0.1 && s.TtsDuration < s.SlotDuration * 0.55))
+                {
+                    suspicious = true;
+                }
+            }
         }
 
         return result;
@@ -708,13 +719,23 @@ public class DubbingPipeline
             var postAtempoCap = Math.Max(1.0, speedCap / preSsmlRate);
             var postRatio = actualDur / Math.Max(0.15, seg.SlotDuration);
 
-            if (postRatio <= 1.02)
+            if (postRatio < 0.82 && seg.SlotDuration >= 2.2 && preSsmlRate <= 1.01)
+            {
+                // Giãn nhẹ tốc độ đọc (tối thiểu 0.88x để giữ tự nhiên) cho đỡ hụt khung thời lượng
+                double slowRatio = Math.Clamp(postRatio, 0.88, 0.95);
+                var finalDur = await _ffmpeg.ChangeAudioSpeedAsync(trimWav, finalWav, slowRatio, ct);
+                seg.SpeedRatio = Math.Round(slowRatio, 2);
+                seg.TtsDuration = Math.Round(finalDur, 3);
+                seg.Status = "ready";
+            }
+            else if (postRatio <= 1.02)
             {
                 File.Move(trimWav, finalWav, overwrite: true);
                 seg.SpeedRatio = Math.Round(preSsmlRate, 2);
                 seg.TtsDuration = Math.Round(actualDur, 3);
                 seg.Status = "ready";
             }
+
             else if (postRatio <= postAtempoCap + 0.01)
             {
                 var appliedPost = Math.Clamp(postRatio, 1.0, 2.0);
@@ -1434,6 +1455,12 @@ public class DubbingPipeline
 
         progress?.Report("Đang mã hóa và xuất video hoàn chỉnh: 0%...");
 
+        var duckWindows = (!project.IsAiSubtitlesOnly &&
+                            string.IsNullOrWhiteSpace(bgmPath) &&
+                            project.Segments.Count > 0)
+        ? BuildMergedDialogueWindows(project.Segments, 0, targetDuration, padSec: 0.08, initialMergeGapSec: 0.25, maxWindowsCap: 60)
+        : null;
+
         await _ffmpeg.ExportFinalVideoAsync(
             project.SourceVideo,
             dubWav,
@@ -1454,8 +1481,9 @@ public class DubbingPipeline
             expectedTotalDurationSec: targetDuration,
             customBgmPath: resolvedCustomBgm,
             customBgmVolume: project.CustomBgmVolume,
-            customBgmAutoDuck: project.CustomBgmAutoDuck);
-
+            customBgmAutoDuck: project.CustomBgmAutoDuck,
+            dialogueDuckWindows: duckWindows);
+            
         if (effectiveExportSrt && project.Segments.Count > 0)
             await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct, subtitleStyle);
         else
