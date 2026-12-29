@@ -78,15 +78,17 @@
                     </DockPanel>
                 </Border>
 
-                <!-- Track 2: Lớp hiệu ứng / Xóa sub -->
+                <!-- Track 2: Lớp phủ đa vùng (Mosaic / Khối che / Ảnh Logo) -->
                 <Border Grid.Row="2" BorderBrush="#1C1C22" BorderThickness="0,0,0,1" Padding="8,0">
                     <DockPanel VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconLayers}" Stroke="#8E8E9B" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" DockPanel.Dock="Left" ToolTip="Track Bộ lọc / Xóa sub"/>
+                        <Path Data="{StaticResource IconLayers}" Stroke="#F97316" StrokeThickness="1.5" Width="13" Height="13" Stretch="Uniform" DockPanel.Dock="Left" ToolTip="Track Lớp phủ (Làm mờ, Khối che chữ, Ảnh / Logo)"/>
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
-                            <ToggleButton x:Name="BtnEyeBlur" IsChecked="True" Style="{StaticResource ToolToggleButton}" Width="22" Height="22" ToolTip="Bật/tắt khung làm mờ" Click="BtnEyeBlur_Click">
+                            <ToggleButton x:Name="BtnEyeBlur" IsChecked="True" Style="{StaticResource ToolToggleButton}" Width="22" Height="22" ToolTip="Ẩn/hiện toàn bộ lớp phủ trên video" Click="BtnEyeBlur_Click">
                                 <Path Data="{StaticResource IconEye}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" Width="12" Height="12" Stretch="Uniform"/>
                             </ToggleButton>
-                            <Path Data="{StaticResource IconLock}" Stroke="#52525E" StrokeThickness="1.4" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="7,0,4,0"/>
+                            <ToggleButton x:Name="BtnLockOverlay" IsChecked="False" Style="{StaticResource ToolToggleButton}" Width="20" Height="22" Margin="3,0,0,0" ToolTip="Khóa/mở khóa kéo thả lớp phủ" Click="BtnLockOverlay_Click">
+                                <Path Data="{StaticResource IconLock}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.4" Width="11" Height="11" Stretch="Uniform"/>
+                            </ToggleButton>
                         </StackPanel>
                     </DockPanel>
                 </Border>
@@ -157,7 +159,9 @@
                 </Border>
 
                 <Border Grid.Row="2" BorderBrush="#1C1C22" BorderThickness="0,0,0,1">
-                    <Canvas x:Name="FilterTrackCanvas" Background="#111114"/>
+                    <Canvas x:Name="FilterTrackCanvas"
+                            Background="#111114"
+                            MouseRightButtonUp="FilterTrackCanvas_MouseRightButtonUp"/>
                 </Border>
 
                 <Border Grid.Row="3" BorderBrush="#1C1C22" BorderThickness="0,0,0,1">

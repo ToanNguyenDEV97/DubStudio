@@ -79,6 +79,16 @@
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="BtnAddVideos" Content="+ Thêm video" Click="BtnAddVideos_Click" Padding="12,6" Margin="0,0,6,0"/>
                 <Button x:Name="BtnAddFolder" Content="📁 Thêm thư mục" Click="BtnAddFolder_Click" Padding="12,6" Margin="0,0,6,0"/>
+                <Button x:Name="BtnAddUrls"
+                        Content="🔗 + Dán danh sách Link"
+                        Click="BtnAddUrls_Click"
+                        Padding="12,6"
+                        Margin="0,0,6,0"
+                        Background="#15242C"
+                        BorderBrush="#295E73"
+                        Foreground="#67E8F9"
+                        FontWeight="SemiBold"
+                        ToolTip="Dán 10–50 link TikTok, Douyin, YouTube hoặc Playlist (hoặc bấm Ctrl+V trực tiếp)"/>
                 <Button x:Name="BtnRemoveSelected" Content="Xóa mục chọn" Click="BtnRemoveSelected_Click" Padding="10,6" Margin="0,0,6,0"/>
                 <Button x:Name="BtnClearAll" Content="Xóa hết" Click="BtnClearAll_Click" Padding="10,6" Margin="0,0,6,0"/>
                 <Button x:Name="BtnRetryFailed" Content="↻ Đặt lại file lỗi" Click="BtnRetryFailed_Click" Padding="10,6"/>
@@ -112,6 +122,7 @@
 
                 <WrapPanel>
                     <CheckBox x:Name="ChkShareFilmProfile" Content="Dùng chung 1 Hồ sơ phim cho các tập tiếp theo" IsChecked="True" Margin="0,0,18,4"/>
+                    <CheckBox x:Name="ChkApplyVisualTemplate" Content="Áp bố cục dựng hình mẫu (Crop, Nền mờ, Logo/Tiêu đề, Màu, BGM)" IsChecked="True" Foreground="#F5D06B" Margin="0,0,18,4"/>
                     <CheckBox x:Name="ChkBurnSubtitles" Content="Đóng cứng phụ đề (.ass)" IsChecked="True" Margin="0,0,18,4"/>
                     <CheckBox x:Name="ChkAutoShorten" Content="Tự rút gọn câu tràn khung" IsChecked="True" Margin="0,0,18,4"/>
                     <CheckBox x:Name="ChkContinueOnError" Content="Bỏ qua video lỗi &amp; chạy tiếp" IsChecked="True" Margin="0,0,0,4"/>
@@ -128,10 +139,10 @@
                             VerticalAlignment="Center"
                             IsHitTestVisible="False">
                     <TextBlock Text="📥" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                    <TextBlock Text="Kéo thả nhiều file video hoặc cả thư mục vào đây"
-                               FontSize="14" FontWeight="SemiBold" Foreground="#E4E4E7" HorizontalAlignment="Center"/>
-                    <TextBlock Text="Hỗ trợ .mp4, .mkv, .mov, .avi, .webm — tự chạy nối tiếp Whisper → Dịch → TTS → Xuất MP4"
-                               FontSize="11.5" Foreground="#8E8E9B" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <TextBlock Text="Kéo thả nhiều file video / thư mục hoặc bấm '🔗 + Dán danh sách Link' (Ctrl+V)"
+                               FontSize="13.5" FontWeight="SemiBold" Foreground="#E4E4E7" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Hỗ trợ file trên máy &amp; danh sách Link TikTok / Douyin / YouTube / Playlist — tự tải → Whisper/Sub → Dịch → TTS → Xuất MP4"
+                               FontSize="11.3" Foreground="#8E8E9B" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
 
                 <!-- Danh sách video -->

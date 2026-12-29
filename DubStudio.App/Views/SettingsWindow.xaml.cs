@@ -45,6 +45,24 @@ public partial class SettingsWindow : Window
         LoadModelsTab();
     }
 
+    public void SelectInitialTab(string tabKey, string? focusProfileId = null)
+    {
+        TabGeneral.IsChecked = string.Equals(tabKey, "General", StringComparison.OrdinalIgnoreCase);
+        TabApiKeys.IsChecked = string.Equals(tabKey, "ApiKeys", StringComparison.OrdinalIgnoreCase);
+        TabStorage.IsChecked = string.Equals(tabKey, "Storage", StringComparison.OrdinalIgnoreCase);
+        TabModels.IsChecked = string.Equals(tabKey, "Models", StringComparison.OrdinalIgnoreCase);
+
+        PanelTabGeneral.Visibility = TabGeneral.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelTabApiKeys.Visibility = TabApiKeys.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelTabStorage.Visibility = TabStorage.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PanelTabModels.Visibility = TabModels.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!string.IsNullOrWhiteSpace(focusProfileId))
+            RefreshProfileList(selectId: focusProfileId);
+        if (TabModels.IsChecked == true)
+            RefreshModelList();
+    }
+
     // =========================================================================
     // ĐIỀU HƯỚNG 4 TAB
     // =========================================================================

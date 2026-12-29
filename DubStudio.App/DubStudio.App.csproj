@@ -8,6 +8,12 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <!-- Tách riêng thư mục biên dịch ngầm của VS Code / IntelliSense (DesignTimeBuild) sang %TEMP%
+       để không bao giờ xóa mất file *.g.cs trong obj\Debug (lỗi CS2001) khi bấm Build / Run cùng lúc -->
+  <PropertyGroup Condition="'$(DesignTimeBuild)' == 'true'">
+    <IntermediateOutputPath>$(TEMP)\DubStudio_DesignTimeObj\$(Configuration)\</IntermediateOutputPath>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\DubStudio.Core\DubStudio.Core.csproj" />
     <ProjectReference Include="..\DubStudio.Engines\DubStudio.Engines.csproj" />

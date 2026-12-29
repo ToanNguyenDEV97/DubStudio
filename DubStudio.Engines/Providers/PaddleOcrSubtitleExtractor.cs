@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DubStudio.Core.Models;
+using DubStudio.Core.Services;
 using DubStudio.Engines.Media;
 using OpenCvSharp;
 using Sdcb.PaddleInference;
@@ -166,7 +167,7 @@ public static class PaddleOcrSubtitleExtractor
                     .OrderBy(r => r.Rect.Center.Y)
                     .Select(r => r.Text.Trim());
 
-                lastText = string.Join(" ", lines).Trim();
+                lastText = SubtitleSourceCleaner.CleanSingleText(string.Join(" ", lines));
                 if (!string.IsNullOrWhiteSpace(lastText))
                     rawEntries.Add((timeSec, lastText));
 
@@ -179,7 +180,8 @@ public static class PaddleOcrSubtitleExtractor
             prevGray?.Dispose();
         }
 
-        return ConsolidateOcrEntries(rawEntries, frameStep);
+        var consolidated = ConsolidateOcrEntries(rawEntries, frameStep);
+        return SubtitleSourceCleaner.CleanAndDeduplicateSegments(consolidated).Cleaned;
     }
 
     /// <summary>

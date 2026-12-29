@@ -37,7 +37,8 @@ public class FreeWebTranslator : IContextTranslator
         IReadOnlyList<string> keyframePaths,
         string userContextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string targetLang = "vi")
         => Task.FromResult(string.Empty);
 
     public async Task<Dictionary<int, string>> TranslateSegmentsAsync(
@@ -46,8 +47,13 @@ public class FreeWebTranslator : IContextTranslator
         string contextNote,
         IProgress<string>? progress = null,
         CancellationToken ct = default,
-        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null)
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null,
+        string targetLang = "vi")
     {
+        string effectiveLang = string.IsNullOrWhiteSpace(targetLang) ? _targetLang : targetLang.Trim();
+        if (string.Equals(effectiveLang, "zh", StringComparison.OrdinalIgnoreCase))
+            effectiveLang = "zh-Hans";
+
         const int batchSize = 20;
         var result = new Dictionary<int, string>();
         int totalBatches = (int)Math.Ceiling(segments.Count / (double)batchSize);
@@ -59,18 +65,19 @@ public class FreeWebTranslator : IContextTranslator
                 .Select(s => (s.OriginalText ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim())
                 .ToList();
 
-            progress?.Report($"Đang dịch miễn phí lô {batchNo}/{totalBatches} (Edge Translate)...");
+            progress?.Report($"Đang dịch miễn phí lô {batchNo}/{totalBatches} (Edge Translate → {effectiveLang})...");
 
             List<string>? translatedLines = null;
             try
             {
-                translatedLines = await TranslateBatchWithEdgeAsync(cleanLines, ct);
+                translatedLines = await TranslateBatchWithEdgeAsync(cleanLines, effectiveLang, ct);
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
                 // Tự động chuyển sang Google dự phòng nếu Edge lỗi tạm thời
                 progress?.Report($"Edge Translate tạm bận ở lô {batchNo}/{totalBatches}, chuyển sang Google dự phòng...");
-                translatedLines = await TranslateBatchWithGoogleFallbackAsync(cleanLines, ct);
+                string googleLang = effectiveLang == "zh-Hans" ? "zh-CN" : effectiveLang;
+                translatedLines = await TranslateBatchWithGoogleFallbackAsync(cleanLines, googleLang, ct);
             }
 
             var batchMap = new Dictionary<int, string>();
@@ -95,7 +102,8 @@ public class FreeWebTranslator : IContextTranslator
         IReadOnlyList<SegmentItem> overflowSegments,
         string contextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string targetLang = "vi")
     {
         progress?.Report("Chế độ Dịch miễn phí không hỗ trợ AI rút gọn câu; hãy dùng Gemini/Ollama hoặc sửa tay câu tràn.");
         return Task.FromResult(new Dictionary<int, string>());
@@ -104,10 +112,10 @@ public class FreeWebTranslator : IContextTranslator
     // =========================================================================
     // NGUỒN CHÍNH: MICROSOFT EDGE TRANSLATE (JSON ARRAY 1-1, ÍT BỊ 429)
     // =========================================================================
-    private async Task<List<string>> TranslateBatchWithEdgeAsync(IReadOnlyList<string> lines, CancellationToken ct)
+    private async Task<List<string>> TranslateBatchWithEdgeAsync(IReadOnlyList<string> lines, string targetLang, CancellationToken ct)
     {
         const int maxRetries = 3;
-        var url = $"https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to={Uri.EscapeDataString(_targetLang)}";
+        var url = $"https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to={Uri.EscapeDataString(targetLang)}";
         var payloadJson = JsonSerializer.Serialize(lines.Select(t => new { Text = t }));
 
         for (int attempt = 0; attempt <= maxRetries; attempt++)
@@ -189,12 +197,12 @@ public class FreeWebTranslator : IContextTranslator
     // =========================================================================
     // NGUỒN DỰ PHÒNG: GOOGLE TRANSLATE (CLIENTS5 + DẤU TÁCH ĐẶC BIỆT)
     // =========================================================================
-    private async Task<List<string>> TranslateBatchWithGoogleFallbackAsync(IReadOnlyList<string> lines, CancellationToken ct)
+    private async Task<List<string>> TranslateBatchWithGoogleFallbackAsync(IReadOnlyList<string> lines, string targetLang, CancellationToken ct)
     {
         const string marker = "\n<<<DUB_SEP>>>\n";
         var joined = string.Join(marker, lines);
         var url =
-            $"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={Uri.EscapeDataString(_targetLang)}";
+            $"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={Uri.EscapeDataString(targetLang)}";
 
         using var content = new FormUrlEncodedContent(new[]
         {

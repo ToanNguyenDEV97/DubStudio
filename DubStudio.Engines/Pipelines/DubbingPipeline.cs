@@ -1,7 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using DubStudio.Core.Interfaces;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
+using DubStudio.Engines.Exporters;
 using DubStudio.Engines.Media;
 using DubStudio.Engines.Providers;
 
@@ -19,6 +23,9 @@ public class DubbingPipeline
     private readonly bool _autoExtendSlotForTts;
     private readonly object _saveLock = new();
     private readonly object _slotLock = new();
+
+    public string GlobalFilmGlossary { get; set; } = string.Empty;
+    public string GlobalPronunciationDictionary { get; set; } = string.Empty;
 
     public DubbingPipeline(
         WorkspaceService workspaceService,
@@ -89,6 +96,19 @@ public class DubbingPipeline
         return project;
     }
 
+    public static bool HasTimelineClipEdits(ProjectData project)
+    {
+        project.EnsureVideoClipsInitialized();
+        if (project.VideoClips.Count == 0) return false;
+        if (project.VideoClips.Count > 1) return true;
+
+        var only = project.VideoClips[0];
+        if (only.SourceStart > 0.08) return true;
+        if (project.VideoDuration > 0.5 && only.SourceEnd < project.VideoDuration - 0.15) return true;
+        if (Math.Abs(only.Speed - 1.0) > 0.015 || only.IsMuted) return true;
+        return false;
+    }
+
     public async Task TranscribeAsync(
     ProjectData project,
     IProgress<string>? progress = null,
@@ -96,10 +116,20 @@ public class DubbingPipeline
     bool mergeShortSentences = true,
     bool enableDiarization = false)
     {
-        var wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
+        string wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
+        if (HasTimelineClipEdits(project))
+        {
+            var ordered = project.VideoClips.OrderBy(c => c.TimelineStart).ThenBy(c => c.Id).ToList();
+            double editedDur = ordered.Sum(c => c.Duration);
+            progress?.Report($"Phát hiện Timeline đã cắt gọt ({editedDur:0.1}s / {project.VideoDuration:0.1}s gốc) — chỉ nhận dạng đúng phần giữ lại...");
+            string editedWav = Path.Combine(project.WorkspaceDir, "audio", "edited_timeline_16k.wav");
+            await _ffmpeg.ExtractEditedTimelineAudioForAsrAsync(project.SourceVideo, ordered, editedWav, ct);
+            wav16k = editedWav;
+        }
+
         var result = await _transcriber.TranscribeAsync(wav16k, project.SourceLang, progress, ct);
 
-        var workingSegments = result.Segments;
+        var (workingSegments, cleanedNoise) = SubtitleSourceCleaner.CleanAndDeduplicateSegments(result.Segments);
 
         if (enableDiarization && SpeakerDiarizationModelManager.IsInstalled(_workspaceService.ModelsDir))
         {
@@ -111,7 +141,7 @@ public class DubbingPipeline
                 ct: ct);
         }
 
-        int rawCount = workingSegments.Count;
+        int rawCount = result.Segments.Count;
         var finalSegments = mergeShortSentences
             ? SubtitleMerger.MergeShortSegments(workingSegments)
             : workingSegments;
@@ -123,8 +153,8 @@ public class DubbingPipeline
 
         _workspaceService.SaveProject(project);
 
-        var mergeNote = mergeShortSentences && rawCount != project.Segments.Count
-            ? $" (gộp từ {rawCount} mảnh thô)"
+        var mergeNote = (mergeShortSentences || cleanedNoise > 0) && rawCount != project.Segments.Count
+            ? $" (đã làm sạch & gộp gọn từ {rawCount} mảnh thô)"
             : string.Empty;
         progress?.Report($"Hoàn tất tách {project.Segments.Count} đoạn thoại{mergeNote} · ngôn ngữ: {project.SourceLang}.");
     }
@@ -134,7 +164,8 @@ public class DubbingPipeline
     OcrRegionConfig? region = null,
     IProgress<string>? progress = null,
     CancellationToken ct = default,
-    bool enableDiarization = false)
+    bool enableDiarization = false,
+    bool mergeShortSentences = true)
     {
         var rawSegments = await PaddleOcrSubtitleExtractor.ExtractFromVideoAsync(
             project.SourceVideo,
@@ -145,7 +176,19 @@ public class DubbingPipeline
             progress,
             ct);
 
-        var wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
+        int initialOcrCount = rawSegments.Count;
+        rawSegments = SubtitleSourceCleaner.CleanAndDeduplicateSegments(rawSegments).Cleaned;
+
+        string wav16k = Path.Combine(project.WorkspaceDir, "audio", "original_16k.wav");
+        if (HasTimelineClipEdits(project))
+        {
+            var ordered = project.VideoClips.OrderBy(c => c.TimelineStart).ThenBy(c => c.Id).ToList();
+            rawSegments = RemapSegmentsToEditedTimeline(rawSegments, ordered);
+            string editedWav = Path.Combine(project.WorkspaceDir, "audio", "edited_timeline_16k.wav");
+            await _ffmpeg.ExtractEditedTimelineAudioForAsrAsync(project.SourceVideo, ordered, editedWav, ct);
+            wav16k = editedWav;
+        }
+
         if (enableDiarization &&
             File.Exists(wav16k) &&
             SpeakerDiarizationModelManager.IsInstalled(_workspaceService.ModelsDir))
@@ -158,23 +201,75 @@ public class DubbingPipeline
                 ct: ct);
         }
 
-        project.Segments = new ObservableCollection<SegmentItem>(rawSegments);
+        var finalSegments = mergeShortSentences
+            ? SubtitleMerger.MergeShortSegments(rawSegments)
+            : rawSegments;
+
+        project.Segments = new ObservableCollection<SegmentItem>(finalSegments);
         foreach (var seg in project.Segments)
             seg.VoiceId = project.DefaultVoice;
 
         _workspaceService.SaveProject(project);
-        progress?.Report($"OCR hoàn tất: trích xuất được {project.Segments.Count} dòng phụ đề cứng.");
+        string cleanNote = initialOcrCount != project.Segments.Count
+            ? $" (đã khử watermark/nháy lặp & gộp từ {initialOcrCount} khung chữ)"
+            : string.Empty;
+        progress?.Report($"OCR hoàn tất: trích xuất được {project.Segments.Count} câu phụ đề sạch{cleanNote}.");
     }
 
-    private static string BuildCombinedContext(ProjectData project)
+    private static List<SegmentItem> RemapSegmentsToEditedTimeline(
+        IReadOnlyList<SegmentItem> sourceSegs,
+        IReadOnlyList<VideoClipItem> orderedClips)
     {
-        if (string.IsNullOrWhiteSpace(project.FilmProfile))
-            return project.ContextNote;
+        var mapped = new List<SegmentItem>();
+        int nextId = 1;
+        foreach (var clip in orderedClips)
+        {
+            double spd = Math.Max(0.25, clip.Speed);
+            foreach (var s in sourceSegs)
+            {
+                double ovStart = Math.Max(clip.SourceStart, s.Start);
+                double ovEnd = Math.Min(clip.SourceEnd, s.End);
+                if (ovEnd - ovStart < 0.18) continue;
 
-        if (string.IsNullOrWhiteSpace(project.ContextNote))
-            return $"[Hồ sơ phim]\n{project.FilmProfile}";
+                double tlStart = clip.TimelineStart + (ovStart - clip.SourceStart) / spd;
+                double tlEnd = clip.TimelineStart + (ovEnd - clip.SourceStart) / spd;
+                mapped.Add(new SegmentItem
+                {
+                    Id = nextId++,
+                    Start = Math.Round(tlStart, 3),
+                    End = Math.Round(Math.Max(tlStart + 0.18, tlEnd), 3),
+                    OriginalText = s.OriginalText,
+                    TranslatedText = s.TranslatedText,
+                    Speaker = s.Speaker,
+                    Status = s.Status
+                });
+            }
+        }
+        return mapped;
+    }
 
-        return $"{project.ContextNote}\n\n[Hồ sơ phim phân tích từ video]\n{project.FilmProfile}";
+    private string BuildCombinedContext(ProjectData project)
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(project.ContextNote))
+            sb.AppendLine(project.ContextNote.Trim());
+
+        if (!string.IsNullOrWhiteSpace(GlobalFilmGlossary))
+            sb.AppendLine($"\n[Từ điển Tên riêng & Quy tắc dịch Toàn cục]\n{GlobalFilmGlossary.Trim()}");
+
+        if (!string.IsNullOrWhiteSpace(project.FilmProfile))
+            sb.AppendLine($"\n[Hồ sơ phim phân tích từ video]\n{project.FilmProfile.Trim()}");
+
+        return sb.ToString().Trim();
+    }
+
+    private string BuildMergedPronunciationDict(ProjectData project)
+    {
+        if (string.IsNullOrWhiteSpace(GlobalPronunciationDictionary))
+            return project.PronunciationDictionary ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(project.PronunciationDictionary))
+            return GlobalPronunciationDictionary;
+        return $"{GlobalPronunciationDictionary.Trim()}\n{project.PronunciationDictionary.Trim()}";
     }
 
     public async Task TranslateAsync(
@@ -203,31 +298,28 @@ public class DubbingPipeline
             await OllamaLocalManager.EnsureServerRunningAsync(progress, ct);
         }
 
-        // Bước 1: Chỉ gửi 5 khung hình 1 lần duy nhất nếu chưa có Hồ sơ phim
-        if (string.IsNullOrWhiteSpace(project.FilmProfile))
+        // Pha 1/2: Tự động đọc toàn bộ kịch bản văn bản (+ 5 khung hình nếu bật) để lập Hồ sơ cốt truyện & khóa cứng đại từ xưng hô nhân vật
+        if (string.IsNullOrWhiteSpace(project.FilmProfile) && project.Segments.Count >= 2)
         {
             var keyframesDir = Path.Combine(project.WorkspaceDir, "keyframes");
             var keyframes = Directory.Exists(keyframesDir)
                 ? Directory.GetFiles(keyframesDir, "*.jpg").OrderBy(x => x).ToList()
                 : new List<string>();
 
-            if (keyframes.Count > 0)
+            try
             {
-                try
+                string seedContext = BuildCombinedContext(project);
+                var profile = await _translator.AnalyzeStoryBibleAsync(
+                    project.Segments, keyframes, seedContext, progress, ct, project.TargetLang);
+                if (!string.IsNullOrWhiteSpace(profile))
                 {
-                    var profile = await _translator.AnalyzeContextFromKeyframesAsync(
-                        keyframes, project.ContextNote, progress, ct);
-                    if (!string.IsNullOrWhiteSpace(profile))
-                    {
-                        project.FilmProfile = profile;
-                        SaveProjectSafe(project);
-                    }
+                    project.FilmProfile = profile;
+                    SaveProjectSafe(project);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // Nếu model text thuần không nhận ảnh thì bỏ qua bước đọc ảnh và tiếp tục dịch bình thường
-                    progress?.Report($"Bỏ qua bước phân tích khung hình ({ex.Message.Split('\n')[0]}), tiếp tục dịch văn bản...");
-                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                progress?.Report($"Bỏ qua bước lập Hồ sơ cốt truyện ({ex.Message.Split('\n')[0]}), tiếp tục dịch văn bản...");
             }
         }
 
@@ -254,7 +346,8 @@ public class DubbingPipeline
                     }
                 }
                 SaveProjectSafe(project);
-            });
+            },
+            targetLang: project.TargetLang);
 
         foreach (var seg in targets)
         {
@@ -265,17 +358,94 @@ public class DubbingPipeline
             }
         }
 
+        // Bước 3: Tự động quét & vá riêng các câu còn bị sót chữ tượng hình (Hán / Nhật / Hàn) trước khi đọc TTS
+        var leakedCjk = ResidualForeignScriptDetector.FindSegmentsWithResidualCjk(targets, project.TargetLang);
+        if (leakedCjk.Count > 0)
+        {
+            progress?.Report($"Phát hiện {leakedCjk.Count} câu còn sót chữ tượng hình — đang tự động dịch vá sạch 100%...");
+            try
+            {
+                string strictFixNote =
+                    $"{combinedContext}\n\n[YÊU CẦU VÁ LỖI BẮT BUỘC]: Các câu này đang còn sót chữ tượng hình ngoại ngữ chưa dịch hết. BẮT BUỘC dịch và phiên âm sạch 100% mọi từ/tên riêng sang chữ cái của ngôn ngữ đích, tuyệt đối không để lại ký tự tượng hình nào.";
+
+                var repairInputs = leakedCjk.Select(s => new SegmentItem
+                {
+                    Id = s.Id,
+                    Start = s.Start,
+                    End = s.End,
+                    Speaker = s.Speaker,
+                    SpeakerGender = s.SpeakerGender,
+                    OriginalText = !string.IsNullOrWhiteSpace(s.OriginalText) ? s.OriginalText : s.TranslatedText
+                }).ToList();
+
+                var repairedMap = await _translator.TranslateSegmentsAsync(
+                    repairInputs,
+                    Array.Empty<string>(),
+                    strictFixNote,
+                    progress: null,
+                    ct: ct,
+                    targetLang: project.TargetLang);
+
+                foreach (var seg in leakedCjk)
+                {
+                    if (repairedMap.TryGetValue(seg.Id, out var fixedText) && !string.IsNullOrWhiteSpace(fixedText))
+                        seg.TranslatedText = fixedText;
+
+                    if (ResidualForeignScriptDetector.HasResidualCjk(seg.TranslatedText, project.TargetLang))
+                    {
+                        var cleaned = ResidualForeignScriptDetector.CleanStubbornCjkArtifacts(seg.TranslatedText, project.TargetLang);
+                        if (!string.IsNullOrWhiteSpace(cleaned))
+                            seg.TranslatedText = cleaned;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                foreach (var seg in leakedCjk)
+                {
+                    var cleaned = ResidualForeignScriptDetector.CleanStubbornCjkArtifacts(seg.TranslatedText, project.TargetLang);
+                    if (!string.IsNullOrWhiteSpace(cleaned))
+                        seg.TranslatedText = cleaned;
+                }
+            }
+        }
+
         SaveProjectSafe(project);
         progress?.Report($"Hoàn tất dịch & lưu {Math.Max(savedCount, map.Count)}/{targets.Count} câu.");
+    }
+
+    public static string ComputeTtsCacheHash(string spokenText, string voiceId, double maxSafeSpeed, double slotDuration)
+    {
+        string payload = string.Format(
+            CultureInfo.InvariantCulture,
+            "{0}|{1}|{2:0.00}|{3:0.00}",
+            spokenText.Trim(),
+            voiceId.Trim(),
+            Math.Round(maxSafeSpeed, 2),
+            Math.Round(slotDuration, 2));
+
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
+        return Convert.ToHexString(digest, 0, 10);
     }
 
     public async Task SynthesizeSingleSegmentAsync(
         ProjectData project,
         SegmentItem seg,
         double maxSafeSpeed = 1.5,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool forceRegenerate = false)
     {
         if (string.IsNullOrWhiteSpace(seg.TranslatedText)) return;
+
+        // Giữ nguyên bản thu Microphone giọng thật của người dùng khi chạy Tạo giọng hàng loạt
+        if (!forceRegenerate &&
+            string.Equals(seg.VoiceId, "mic_recorded", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(seg.AudioFile) &&
+            File.Exists(Path.Combine(project.WorkspaceDir, seg.AudioFile)))
+        {
+            return;
+        }
 
         var ttsDir = Path.Combine(project.WorkspaceDir, "tts_segments");
         Directory.CreateDirectory(ttsDir);
@@ -283,74 +453,280 @@ public class DubbingPipeline
         var rawAudio = Path.Combine(ttsDir, $"seg_{seg.Id:D4}_raw.mp3");
         var trimWav = Path.Combine(ttsDir, $"seg_{seg.Id:D4}_trim.wav");
         var finalWav = Path.Combine(ttsDir, $"seg_{seg.Id:D4}.wav");
-        var voiceId = string.IsNullOrWhiteSpace(seg.VoiceId) ? project.DefaultVoice : seg.VoiceId;
 
-        var spokenText = PronunciationProcessor.Apply(seg.TranslatedText, project.PronunciationDictionary);
+        var rawVoice = (string.IsNullOrWhiteSpace(seg.VoiceId) ||
+                        (forceRegenerate && string.Equals(seg.VoiceId, "mic_recorded", StringComparison.OrdinalIgnoreCase)))
+            ? project.DefaultVoice
+            : seg.VoiceId;
+        var voiceId = _ttsProvider is EdgeNativeTtsProvider
+            ? SpeakerVoiceAssigner.ResolveDefaultVoiceForLanguage(rawVoice, _ttsProvider.GetAvailableVoices(), project.TargetLang)
+            : rawVoice;
+        seg.VoiceId = voiceId;
 
-        const int maxAttempts = 4;
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        var spokenText = PronunciationProcessor.Apply(seg.TranslatedText, BuildMergedPronunciationDict(project));
+        if (!HasSpeakableContent(spokenText))
+            return;
+
+        var preCheckHash = ComputeTtsCacheHash(spokenText, voiceId, maxSafeSpeed, seg.SlotDuration);
+
+        // Bộ nhớ đệm Hash TTS: bỏ qua tức thì (0 ms) nếu câu, giọng đọc, tốc độ tối đa và slot chưa hề thay đổi
+        if (!forceRegenerate &&
+            seg.Status == "ready" &&
+            seg.TtsDuration > 0.05 &&
+            string.Equals(seg.TtsCacheHash, preCheckHash, StringComparison.Ordinal) &&
+            HasValidSegmentAudioFile(project, seg))
         {
-            try
-            {
-                await _ttsProvider.SynthesizeToFileAsync(spokenText, voiceId, rawAudio, ct);
-                break;
-            }
-            catch (Exception ex) when (attempt < maxAttempts && !ct.IsCancellationRequested &&
-                (ex is System.Net.WebSockets.WebSocketException
-                 || ex is IOException
-                 || ex is HttpRequestException
-                 || ex is TimeoutException
-                 || ex.Message.Contains("WebSocket", StringComparison.OrdinalIgnoreCase)))
-            {
-                // Giãn cách 1.2s -> 2.4s -> 3.6s để máy chủ Edge TTS nhả giới hạn
-                await Task.Delay(attempt * 1200, ct);
-            }
-        }
-        var actualDur = await _ffmpeg.TrimSilenceAndConvertAsync(rawAudio, trimWav, ct);
-
-        // Nới End vào khoảng lặng trước câu kế tiếp nếu lời đọc dài hơn slot gốc
-        if (_autoExtendSlotForTts)
-        {
-            lock (_slotLock)
-            {
-                SlotAutoExtender.TryExtendToFit(
-                    project.Segments,
-                    seg,
-                    actualDur,
-                    project.VideoDuration);
-            }
+            return;
         }
 
         var speedCap = Math.Clamp(maxSafeSpeed, 1.0, 2.0);
-        var ratio = actualDur / Math.Max(0.15, seg.SlotDuration);
-
-        if (ratio <= 1.02)
+        double preSsmlRate = 1.0;
+        if (_ttsProvider is EdgeNativeTtsProvider)
         {
-            File.Move(trimWav, finalWav, overwrite: true);
-            seg.SpeedRatio = 1.0;
-            seg.TtsDuration = Math.Round(actualDur, 3);
-            seg.Status = "ready";
-        }
-        else if (ratio <= speedCap)
-        {
-            var finalDur = await _ffmpeg.ChangeAudioSpeedAsync(trimWav, finalWav, ratio, ct);
-            seg.SpeedRatio = Math.Round(ratio, 2);
-            seg.TtsDuration = Math.Round(finalDur, 3);
-            seg.Status = "ready";
-        }
-        else
-        {
-            var finalDur = await _ffmpeg.ChangeAudioSpeedAsync(trimWav, finalWav, speedCap, ct);
-            seg.SpeedRatio = Math.Round(speedCap, 2);
-            seg.TtsDuration = Math.Round(finalDur, 3);
-            seg.Status = "overflow";
+            double estNaturalSec = TranslationBudgetHelper.EstimateNaturalDurationSec(spokenText, project.TargetLang);
+            double estAvailSlot = seg.SlotDuration + (_autoExtendSlotForTts ? 0.32 : 0.0);
+            if (estNaturalSec > estAvailSlot * 1.06)
+            {
+                // Ưu tiên tăng nhịp đọc tự nhiên ngay từ mô hình Neural SSML (tối đa +28%) trước khi dùng FFmpeg atempo
+                preSsmlRate = Math.Clamp(
+                    Math.Round((estNaturalSec / Math.Max(0.25, estAvailSlot)) * 0.94, 2),
+                    1.0,
+                    Math.Min(1.28, speedCap));
+            }
         }
 
-        if (File.Exists(rawAudio)) File.Delete(rawAudio);
-        if (File.Exists(trimWav)) File.Delete(trimWav);
+        try
+        {
+            // EdgeNativeTtsProvider đã có sẵn 2 lượt thử kèm Watchdog 7.5s bên trong -> tránh nhân chồng 3x2 gây bão retry ở Lượt 1
+            int maxAttempts = _ttsProvider is EdgeNativeTtsProvider ? 1 : 3;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    await _ttsProvider.SynthesizeToFileAsync(spokenText, voiceId, rawAudio, preSsmlRate, ct);
+                    break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (attempt < maxAttempts && !ct.IsCancellationRequested &&
+                    (ex is System.Net.WebSockets.WebSocketException
+                     || ex is IOException
+                     || ex is HttpRequestException
+                     || ex is TimeoutException
+                     || ex is InvalidOperationException
+                     || ex is OperationCanceledException))
+                {
+                    await Task.Delay(attempt * 900 + Random.Shared.Next(50, 220), ct);
+                }
+            }
 
-        seg.AudioFile = Path.Combine("tts_segments", Path.GetFileName(finalWav));
+            var actualDur = await _ffmpeg.TrimSilenceAndConvertAsync(rawAudio, trimWav, ct);
+
+            // Nới khung thời gian thông minh 2 chiều (đuôi + tối đa 0.24s đầu câu) vào khoảng lặng
+            if (_autoExtendSlotForTts)
+            {
+                lock (_slotLock)
+                {
+                    SlotAutoExtender.TryExtendToFit(
+                        project.Segments,
+                        seg,
+                        actualDur,
+                        project.VideoDuration);
+                }
+            }
+
+            var postAtempoCap = Math.Max(1.0, speedCap / preSsmlRate);
+            var postRatio = actualDur / Math.Max(0.15, seg.SlotDuration);
+
+            if (postRatio <= 1.02)
+            {
+                File.Move(trimWav, finalWav, overwrite: true);
+                seg.SpeedRatio = Math.Round(preSsmlRate, 2);
+                seg.TtsDuration = Math.Round(actualDur, 3);
+                seg.Status = "ready";
+            }
+            else if (postRatio <= postAtempoCap + 0.01)
+            {
+                var appliedPost = Math.Clamp(postRatio, 1.0, 2.0);
+                var finalDur = await _ffmpeg.ChangeAudioSpeedAsync(trimWav, finalWav, appliedPost, ct);
+                seg.SpeedRatio = Math.Round(preSsmlRate * appliedPost, 2);
+                seg.TtsDuration = Math.Round(finalDur, 3);
+                seg.Status = "ready";
+            }
+            else
+            {
+                var appliedPost = Math.Clamp(postAtempoCap, 1.0, 2.0);
+                double finalDur;
+                if (appliedPost <= 1.02)
+                {
+                    File.Move(trimWav, finalWav, overwrite: true);
+                    finalDur = actualDur;
+                }
+                else
+                {
+                    finalDur = await _ffmpeg.ChangeAudioSpeedAsync(trimWav, finalWav, appliedPost, ct);
+                }
+                seg.SpeedRatio = Math.Round(preSsmlRate * appliedPost, 2);
+                seg.TtsDuration = Math.Round(finalDur, 3);
+                seg.Status = "overflow";
+            }
+
+            seg.AudioFile = Path.Combine("tts_segments", Path.GetFileName(finalWav));
+            seg.TtsCacheHash = ComputeTtsCacheHash(spokenText, voiceId, maxSafeSpeed, seg.SlotDuration);
+            SaveProjectSafe(project);
+        }
+        finally
+        {
+            TryDeleteFileSafe(rawAudio);
+            TryDeleteFileSafe(rawAudio + ".tmp");
+            TryDeleteFileSafe(trimWav);
+        }
+    }
+
+    private static bool HasSpeakableContent(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        foreach (char c in text)
+        {
+            if (char.IsLetterOrDigit(c))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasValidSegmentAudioFile(ProjectData project, SegmentItem seg)
+    {
+        if (string.IsNullOrWhiteSpace(seg.AudioFile))
+            return false;
+
+        string fullPath = Path.IsPathRooted(seg.AudioFile)
+            ? seg.AudioFile
+            : Path.Combine(project.WorkspaceDir, seg.AudioFile);
+        return File.Exists(fullPath) && new FileInfo(fullPath).Length >= 256;
+    }
+
+    private static void TryDeleteFileSafe(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch { }
+    }
+
+    private static void CleanupStaleTtsTempFiles(string workspaceDir)
+    {
+        var ttsDir = Path.Combine(workspaceDir, "tts_segments");
+        if (!Directory.Exists(ttsDir)) return;
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(ttsDir, "*.tmp"))
+                TryDeleteFileSafe(f);
+            foreach (var f in Directory.EnumerateFiles(ttsDir, "*_raw.mp3"))
+                TryDeleteFileSafe(f);
+            foreach (var f in Directory.EnumerateFiles(ttsDir, "*_trim.wav"))
+                TryDeleteFileSafe(f);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Chạy tạo giọng song song có cô lập lỗi từng câu (1 câu lỗi mạng không bao giờ làm đứt gãy các câu khác),
+    /// sau đó tự động chạy Vòng vét tuần tự 1 luồng (Sequential Sweep) cho mọi câu còn thiếu audio để đạt tỉ lệ hoàn thành 100%.
+    /// </summary>
+    private async Task RunFaultIsolatedTtsBatchAsync(
+        ProjectData project,
+        IReadOnlyList<SegmentItem> targets,
+        double maxSafeSpeed,
+        int maxConcurrency,
+        string progressVerb,
+        bool forceRegenerate,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
+        CleanupStaleTtsTempFiles(project.WorkspaceDir);
+
+        var speakableTargets = targets
+            .Where(s => HasSpeakableContent(s.TranslatedText))
+            .ToList();
+        if (speakableTargets.Count == 0)
+            return;
+
+        int configuredConcurrency = maxConcurrency > 0 ? maxConcurrency : _ttsConcurrency;
+        int concurrency = ResolveTtsConcurrency(configuredConcurrency);
+        if (_ttsProvider is EdgeNativeTtsProvider)
+            concurrency = Math.Clamp(concurrency, 1, 2);
+
+        using var gate = new SemaphoreSlim(concurrency, concurrency);
+        int doneCount = 0;
+        int totalCount = speakableTargets.Count;
+        Exception? lastError = null;
+
+        // Lượt 1: Chạy song song có điều nhịp + cô lập ngoại lệ từng câu
+        var tasks = speakableTargets.Select(async seg =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                await SynthesizeSingleSegmentAsync(project, seg, maxSafeSpeed, ct, forceRegenerate);
+                int completed = Interlocked.Increment(ref doneCount);
+                progress?.Report($"{progressVerb} {completed}/{totalCount} ({concurrency} luồng ổn định)...");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Exchange(ref lastError, ex);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+        ct.ThrowIfCancellationRequested();
+
+        // Lượt 2 (Vòng vét tuần tự 1 luồng): Tự động phục hồi các câu bị rớt kết nối tạm thời ở Lượt 1
+        var missed = speakableTargets
+            .Where(s => !HasValidSegmentAudioFile(project, s) || s.Status == "translated")
+            .ToList();
+
+        if (missed.Count > 0)
+        {
+            progress?.Report($"Đang chạy vòng vét ổn định (1 luồng) cho {missed.Count} câu bị nghẽn mạng...");
+            for (int i = 0; i < missed.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(750, ct);
+                var seg = missed[i];
+                try
+                {
+                    await SynthesizeSingleSegmentAsync(project, seg, maxSafeSpeed, ct, forceRegenerate: true);
+                    progress?.Report($"Đã vét thành công {i + 1}/{missed.Count} câu bổ sung (#{seg.Id})...");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                }
+            }
+        }
+
+        CleanupStaleTtsTempFiles(project.WorkspaceDir);
         SaveProjectSafe(project);
+
+        int stillMissing = speakableTargets.Count(s => !HasValidSegmentAudioFile(project, s));
+        if (stillMissing >= speakableTargets.Count && lastError != null)
+            throw lastError;
     }
 
     public async Task SynthesizeAllAsync(
@@ -366,11 +742,9 @@ public class DubbingPipeline
 
         var targets = onlyMissing
             ? project.Segments.Where(s =>
-                !string.IsNullOrWhiteSpace(s.TranslatedText) &&
-                (string.IsNullOrWhiteSpace(s.AudioFile) ||
-                 !File.Exists(Path.Combine(project.WorkspaceDir, s.AudioFile)) ||
-                 s.Status == "translated")).ToList()
-            : project.Segments.Where(s => !string.IsNullOrWhiteSpace(s.TranslatedText)).ToList();
+                HasSpeakableContent(s.TranslatedText) &&
+                (!HasValidSegmentAudioFile(project, s) || s.Status == "translated")).ToList()
+            : project.Segments.Where(s => HasSpeakableContent(s.TranslatedText)).ToList();
 
         if (targets.Count == 0)
         {
@@ -378,33 +752,21 @@ public class DubbingPipeline
             return;
         }
 
-        int configuredConcurrency = maxConcurrency > 0 ? maxConcurrency : _ttsConcurrency;
-        int concurrency = ResolveTtsConcurrency(configuredConcurrency);
-        using var gate = new SemaphoreSlim(concurrency, concurrency);
-        int doneCount = 0;
-        int totalCount = targets.Count;
+        await RunFaultIsolatedTtsBatchAsync(
+            project,
+            targets,
+            maxSafeSpeed,
+            maxConcurrency,
+            progressVerb: "Đang tạo giọng",
+            forceRegenerate: false,
+            progress: progress,
+            ct: ct);
 
-        var tasks = targets.Select(async seg =>
-        {
-            await gate.WaitAsync(ct);
-            try
-            {
-                await SynthesizeSingleSegmentAsync(project, seg, maxSafeSpeed, ct);
-
-                int completed = Interlocked.Increment(ref doneCount);
-                progress?.Report($"Đang tạo giọng {completed}/{totalCount} ({concurrency} luồng song song)...");
-            }
-            finally
-            {
-                gate.Release();
-            }
-        });
-
-        await Task.WhenAll(tasks);
-        SaveProjectSafe(project);
-
-        var overflowCount = project.Segments.Count(s => s.Status == "overflow");
-        progress?.Report($"Hoàn tất tạo giọng ({overflowCount} câu cần chú ý).");
+        int missingAfter = targets.Count(s => !HasValidSegmentAudioFile(project, s));
+        int overflowCount = project.Segments.Count(s => s.Status == "overflow");
+        progress?.Report(missingAfter == 0
+            ? $"Hoàn tất tạo giọng 100% ({overflowCount} câu cần chú ý)."
+            : $"Hoàn tất tạo giọng (còn {missingAfter} câu chưa tạo được do nghẽn mạng · bấm 'Tạo giọng thiếu' để thử lại).");
     }
     /// <summary>
     /// Rà soát các câu tràn khung (Status == "overflow"), gọi AI rút gọn số âm tiết rồi tự tạo lại giọng đọc.
@@ -435,16 +797,20 @@ public class DubbingPipeline
 
         progress?.Report($"Phát hiện {overflows.Count} câu tràn khung, đang gọi AI rút gọn...");
         var shortenedMap = await _translator.ShortenOverflowSegmentsAsync(
-            overflows, BuildCombinedContext(project), progress, ct);
+            overflows, BuildCombinedContext(project), progress, ct, project.TargetLang);
 
         var toResynthesize = new List<SegmentItem>();
+        var backupBeforeShorten = new Dictionary<int, (string OldText, string OldStatus, string OldHash)>();
+
         foreach (var seg in overflows)
         {
             if (shortenedMap.TryGetValue(seg.Id, out var shorter) &&
-                !string.IsNullOrWhiteSpace(shorter) &&
+                HasSpeakableContent(shorter) &&
                 !string.Equals(shorter, seg.TranslatedText, StringComparison.Ordinal))
             {
+                backupBeforeShorten[seg.Id] = (seg.TranslatedText, seg.Status, seg.TtsCacheHash);
                 seg.TranslatedText = shorter;
+                seg.TtsCacheHash = string.Empty;
                 seg.Status = "translated";
                 toResynthesize.Add(seg);
             }
@@ -458,27 +824,28 @@ public class DubbingPipeline
 
         SaveProjectSafe(project);
 
-        int configuredConcurrency = maxConcurrency > 0 ? maxConcurrency : _ttsConcurrency;
-        int concurrency = ResolveTtsConcurrency(configuredConcurrency);
-        using var gate = new SemaphoreSlim(concurrency, concurrency);
-        int doneCount = 0;
+        await RunFaultIsolatedTtsBatchAsync(
+            project,
+            toResynthesize,
+            maxSafeSpeed,
+            maxConcurrency,
+            progressVerb: "Đang tạo lại giọng câu đã rút gọn",
+            forceRegenerate: true,
+            progress: progress,
+            ct: ct);
 
-        var tasks = toResynthesize.Select(async seg =>
+        // Nếu mất mạng hoàn toàn khiến câu rút gọn không sinh được audio mới nhưng vẫn còn file wav cũ -> khôi phục trạng thái cũ để không bị mất tiếng
+        foreach (var seg in toResynthesize)
         {
-            await gate.WaitAsync(ct);
-            try
+            if (seg.Status == "translated" &&
+                HasValidSegmentAudioFile(project, seg) &&
+                backupBeforeShorten.TryGetValue(seg.Id, out var bak))
             {
-                await SynthesizeSingleSegmentAsync(project, seg, maxSafeSpeed, ct);
-                int completed = Interlocked.Increment(ref doneCount);
-                progress?.Report($"Đang tạo lại giọng câu đã rút gọn {completed}/{toResynthesize.Count}...");
+                seg.TranslatedText = bak.OldText;
+                seg.Status = bak.OldStatus;
+                seg.TtsCacheHash = bak.OldHash;
             }
-            finally
-            {
-                gate.Release();
-            }
-        });
-
-        await Task.WhenAll(tasks);
+        }
         SaveProjectSafe(project);
 
         int remaining = project.Segments.Count(s => s.Status == "overflow");
@@ -492,7 +859,7 @@ public class DubbingPipeline
         bool multiVoiceMode)
     {
         var voices = _ttsProvider.GetAvailableVoices();
-        var map = SpeakerVoiceAssigner.AssignVoices(project.Segments, voices, defaultVoiceId, multiVoiceMode);
+        var map = SpeakerVoiceAssigner.AssignVoices(project.Segments, voices, defaultVoiceId, multiVoiceMode, project.TargetLang);
         SaveProjectSafe(project);
         return map;
     }
@@ -539,6 +906,125 @@ public class DubbingPipeline
 
         var dubWav = Path.Combine(project.WorkspaceDir, "audio", "dub_track.wav");
         var outAss = Path.Combine(project.WorkspaceDir, "output.ass");
+        string targetMode = exportOptions?.ExportTargetMode ?? "Video";
+
+        string? resolvedCustomBgm = null;
+        if ((exportOptions?.ApplyCustomBgm ?? true) &&
+            !string.IsNullOrWhiteSpace(project.CustomBgmPath) &&
+            project.CustomBgmVolume > 0.004)
+        {
+            string candidateBgm = Path.IsPathRooted(project.CustomBgmPath)
+                ? project.CustomBgmPath
+                : Path.Combine(project.WorkspaceDir, project.CustomBgmPath);
+            if (File.Exists(candidateBgm))
+                resolvedCustomBgm = candidateBgm;
+        }
+
+        // Chế độ 0: Xuất 1 chạm sang Dự án Nháp CapCut PC (draft_content.json + Track Video + Track Audio TTS + Track Text)
+        if (string.Equals(targetMode, "CapCutDraft", StringComparison.OrdinalIgnoreCase))
+        {
+            string? customRoot = exportOptions?.OutputDirectory;
+            string? draftName = exportOptions?.OutputFileName;
+            double ccOrigVol = exportOptions?.OrigVolume ?? origVolume;
+            double ccDubVol = project.IsAiSubtitlesOnly ? 0.0 : (exportOptions?.DubVolume ?? dubVolume);
+
+            string draftFolder = await CapCutDraftExporter.ExportDraftAsync(
+                project,
+                customRoot,
+                draftName,
+                subtitleStyle,
+                ccOrigVol,
+                ccDubVol,
+                progress,
+                ct);
+            return (draftFolder, string.Empty);
+        }
+
+        // Chế độ 1: Xuất tức thì chỉ riêng cặp tệp Phụ đề (.SRT + .ASS) trong < 50 ms
+        if (string.Equals(targetMode, "SubtitlesOnly", StringComparison.OrdinalIgnoreCase))
+        {
+            if (project.Segments.Count == 0)
+                throw new InvalidOperationException("Dự án chưa có câu phụ đề nào để xuất.");
+
+            string subDir = !string.IsNullOrWhiteSpace(exportOptions?.OutputDirectory)
+                ? exportOptions!.OutputDirectory
+                : project.WorkspaceDir;
+            Directory.CreateDirectory(subDir);
+
+            string targetSrt = exportOptions != null ? exportOptions.GetFullSrtPath() : Path.Combine(subDir, "output.srt");
+            string targetAss = exportOptions != null ? exportOptions.GetFullAssPath() : Path.Combine(subDir, "output.ass");
+            var (canvasW, canvasH) = project.GetOutputCanvasDimensions();
+
+            progress?.Report("Đang xuất nhanh cặp tệp phụ đề .SRT & .ASS...");
+            await FfmpegService.ExportSrtAsync(project.Segments, targetSrt, ct, subtitleStyle);
+            await AssSubtitleGenerator.WriteFromSegmentsAsync(project.Segments, targetAss, canvasW, canvasH, subtitleStyle, ct);
+            progress?.Report($"Đã xuất xong phụ đề: {targetSrt}");
+            return (targetAss, targetSrt);
+        }
+
+        // Chế độ 2: Xuất siêu tốc chỉ riêng tệp Âm thanh (.MP3 / .WAV) không cần mã hóa hình ảnh
+        if (string.Equals(targetMode, "AudioOnly", StringComparison.OrdinalIgnoreCase))
+        {
+            string audDir = !string.IsNullOrWhiteSpace(exportOptions?.OutputDirectory)
+                ? exportOptions!.OutputDirectory
+                : project.WorkspaceDir;
+            Directory.CreateDirectory(audDir);
+
+            string outAudio = exportOptions != null ? exportOptions.GetFullAudioPath() : Path.Combine(audDir, "output.mp3");
+            string outAudioSrt = exportOptions != null ? exportOptions.GetFullSrtPath() : Path.Combine(audDir, "output.srt");
+
+            double audOrigVol = exportOptions?.OrigVolume ?? origVolume;
+            double audDubVol = project.IsAiSubtitlesOnly ? 0.0 : (exportOptions?.DubVolume ?? dubVolume);
+
+            string? audBgmPath = null;
+            if (!project.IsAiSubtitlesOnly &&
+                audOrigVol > 0.005 &&
+                File.Exists(project.SourceVideo) &&
+                await _ffmpeg.HasAudioStreamAsync(project.SourceVideo, ct))
+            {
+                progress?.Report("Đang kiểm tra bộ tách nhạc nền ONNX...");
+                var sep = await _separator.SeparateAsync(
+                    project.SourceVideo,
+                    Path.Combine(project.WorkspaceDir, "audio"),
+                    progress,
+                    ct);
+                audBgmPath = sep.BgmPath;
+            }
+
+            bool hasAudSfx = project.SfxCues is { Count: > 0 };
+            if (audDubVol > 0.005 || hasAudSfx)
+            {
+                progress?.Report("Đang trộn track giọng thuyết minh & hiệu ứng SFX...");
+                var audSegs = audDubVol > 0.005 ? project.Segments : Enumerable.Empty<SegmentItem>();
+                await _ffmpeg.BuildDubTrackAsync(audSegs, project.WorkspaceDir, targetDuration, dubWav, ct, project.SfxCues);
+            }
+
+            progress?.Report($"Đang xuất tệp âm thanh {Path.GetExtension(outAudio).ToUpperInvariant()}...");
+            await _ffmpeg.ExportAudioOnlyAsync(
+                project.SourceVideo,
+                (audDubVol > 0.005 || hasAudSfx) ? dubWav : string.Empty,
+                outAudio,
+                audOrigVol,
+                audDubVol > 0.005 ? audDubVol : 1.0,
+                separatedBgmWav: audBgmPath,
+                audioBitrateKbps: exportOptions?.AudioBitrateKbps ?? 192,
+                audioSampleRate: exportOptions?.AudioSampleRate ?? 44100,
+                ct: ct,
+                videoClips: project.VideoClips,
+                progress: progress,
+                expectedDurationSec: targetDuration,
+                customBgmPath: resolvedCustomBgm,
+                customBgmVolume: project.CustomBgmVolume,
+                customBgmAutoDuck: project.CustomBgmAutoDuck);
+
+            if ((exportOptions?.ExportSrt ?? false) && project.Segments.Count > 0)
+                await FfmpegService.ExportSrtAsync(project.Segments, outAudioSrt, ct, subtitleStyle);
+            else
+                outAudioSrt = string.Empty;
+
+            progress?.Report($"Đã xuất xong âm thanh: {outAudio}");
+            return (outAudio, outAudioSrt);
+        }
 
         string outVideo;
         string outSrt;
@@ -555,14 +1041,19 @@ public class DubbingPipeline
         }
 
         double effectiveOrigVol = exportOptions?.OrigVolume ?? origVolume;
-        double effectiveDubVol = exportOptions?.DubVolume ?? dubVolume;
+        double effectiveDubVol = project.IsAiSubtitlesOnly ? 0.0 : (exportOptions?.DubVolume ?? dubVolume);
         bool effectiveBurnSub = exportOptions?.BurnSubtitles ?? burnSubtitles;
-        bool effectiveApplyBlur = exportOptions?.ApplyBlurBox ?? project.BlurEnabled;
+        bool effectiveApplyOverlays = exportOptions != null
+            ? (exportOptions.ApplyOverlays && exportOptions.ApplyBlurBox)
+            : project.OverlaysTrackVisible;
         bool effectiveApplyCrop = (exportOptions?.ApplyCrop ?? true) && (project.Crop?.HasEffectiveCrop == true);
+        bool effectiveApplyCanvas = (exportOptions?.ApplyCanvasFill ?? true) && (project.Canvas?.HasEffectiveCanvas == true);
+        bool effectiveApplyColor = (exportOptions?.ApplyColorGrade ?? true) && (project.ColorGrade?.HasEffectiveColorGrade == true);
         bool effectiveExportSrt = exportOptions?.ExportSrt ?? true;
 
         string? bgmPath = null;
-        if (!isVideoEdited &&
+        if (!project.IsAiSubtitlesOnly &&
+            effectiveOrigVol > 0.005 &&
             File.Exists(project.SourceVideo) &&
             await _ffmpeg.HasAudioStreamAsync(project.SourceVideo, ct))
         {
@@ -582,22 +1073,25 @@ public class DubbingPipeline
             }
         }
 
-        progress?.Report("Đang ghép track lồng tiếng vào đúng từng mốc thời gian...");
-        await _ffmpeg.BuildDubTrackAsync(project.Segments, project.WorkspaceDir, targetDuration, dubWav, ct);
-
-        PixelBox? blurBox = null;
-        if (effectiveApplyBlur && project.BlurEnabled && project.VideoWidth > 0 && project.VideoHeight > 0)
+        bool hasVideoSfx = project.SfxCues is { Count: > 0 };
+        if ((!project.IsAiSubtitlesOnly && effectiveDubVol > 0.005) || hasVideoSfx)
         {
-            int bx = Math.Clamp((int)Math.Round(project.BlurX * project.VideoWidth), 0, project.VideoWidth - 16);
-            int by = Math.Clamp((int)Math.Round(project.BlurY * project.VideoHeight), 0, project.VideoHeight - 16);
-            int bw = Math.Clamp((int)Math.Round(project.BlurW * project.VideoWidth), 16, project.VideoWidth - bx);
-            int bh = Math.Clamp((int)Math.Round(project.BlurH * project.VideoHeight), 16, project.VideoHeight - by);
-            blurBox = new PixelBox(bx, by, bw, bh);
+            progress?.Report("Đang ghép track lồng tiếng & hiệu ứng SFX vào đúng mốc thời gian...");
+            var dubSegs = (!project.IsAiSubtitlesOnly && effectiveDubVol > 0.005)
+                ? project.Segments
+                : Enumerable.Empty<SegmentItem>();
+            await _ffmpeg.BuildDubTrackAsync(dubSegs, project.WorkspaceDir, targetDuration, dubWav, ct, project.SfxCues);
+            if (effectiveDubVol <= 0.005 && hasVideoSfx)
+                effectiveDubVol = 1.0;
+        }
+        else if (File.Exists(dubWav))
+        {
+            File.Delete(dubWav);
         }
 
         PixelBox? cropBox = null;
-        int subRefWidth = project.VideoWidth;
-        int subRefHeight = project.VideoHeight;
+        int fgRefWidth = Math.Max(2, project.VideoWidth);
+        int fgRefHeight = Math.Max(2, project.VideoHeight);
         if (effectiveApplyCrop && project.Crop != null && project.VideoWidth > 0 && project.VideoHeight > 0)
         {
             int cx = Math.Clamp((int)Math.Round(project.Crop.X * project.VideoWidth), 0, Math.Max(0, project.VideoWidth - 32));
@@ -609,25 +1103,168 @@ public class DubbingPipeline
             cx = Math.Max(0, (cx / 2) * 2);
             cy = Math.Max(0, (cy / 2) * 2);
             cropBox = new PixelBox(cx, cy, cw, ch);
-            subRefWidth = cw;
-            subRefHeight = ch;
+            fgRefWidth = cw;
+            fgRefHeight = ch;
+        }
+
+        CanvasRenderSpec? canvasSpec = null;
+        int subRefWidth = fgRefWidth;
+        int subRefHeight = fgRefHeight;
+        if (effectiveApplyCanvas && project.Canvas != null && fgRefWidth > 16 && fgRefHeight > 16)
+        {
+            int canvasW = fgRefWidth;
+            int canvasH = fgRefHeight;
+            if (project.Canvas.HasCustomRatio)
+            {
+                var targetRatio = VideoCropConfig.TryGetPresetRatio(project.Canvas.AspectRatio);
+                if (targetRatio.HasValue)
+                {
+                    int baseShort = Math.Max(32, Math.Min(fgRefWidth, fgRefHeight));
+                    if (targetRatio.Value < 1.0)
+                    {
+                        canvasW = baseShort;
+                        canvasH = (int)Math.Round(baseShort / targetRatio.Value);
+                    }
+                    else
+                    {
+                        canvasH = baseShort;
+                        canvasW = (int)Math.Round(baseShort * targetRatio.Value);
+                    }
+                }
+            }
+
+            canvasW = Math.Max(32, (canvasW / 2) * 2);
+            canvasH = Math.Max(32, (canvasH / 2) * 2);
+
+            double fgScale = Math.Clamp(project.Canvas.ForegroundScale, 0.50, 1.35);
+            double fitScale = Math.Min((double)canvasW / fgRefWidth, (double)canvasH / fgRefHeight) * fgScale;
+            int scaledFgW = Math.Max(16, ((int)Math.Round(fgRefWidth * fitScale) / 2) * 2);
+            int scaledFgH = Math.Max(16, ((int)Math.Round(fgRefHeight * fitScale) / 2) * 2);
+
+            canvasSpec = new CanvasRenderSpec(
+                CanvasWidth: canvasW,
+                CanvasHeight: canvasH,
+                ForegroundWidth: scaledFgW,
+                ForegroundHeight: scaledFgH,
+                BlurFillEnabled: project.Canvas.IsBlurFillEnabled,
+                BlurStrength: Math.Clamp(project.Canvas.BlurStrength, 8, 60),
+                BackgroundDim: Math.Clamp(project.Canvas.BackgroundDim, 0.0, 0.65));
+
+            subRefWidth = canvasW;
+            subRefHeight = canvasH;
+        }
+
+        project.EnsureOverlaysInitialized(targetDuration);
+        var resolvedOverlays = new List<ResolvedVideoOverlay>();
+        var assTextBanners = new List<AssPositionedTextBanner>();
+        if (effectiveApplyOverlays && project.OverlaysTrackVisible && subRefWidth > 16 && subRefHeight > 16)
+        {
+            double textScale = Math.Min(
+                Math.Clamp(subRefHeight / 450.0, 0.8, 4.5),
+                Math.Clamp(subRefWidth / 360.0, 0.8, 4.5));
+
+            foreach (var ov in project.Overlays.Where(o => o.IsEnabled && o.End > o.Start + 0.04))
+            {
+                double nx = ov.X;
+                double ny = ov.Y;
+                double nw = ov.W;
+                double nh = ov.H;
+
+                if (!effectiveApplyCrop && project.Crop?.HasEffectiveCrop == true && !effectiveApplyCanvas)
+                {
+                    nx = Math.Clamp(project.Crop.X + nx * project.Crop.Width, 0.0, 0.98);
+                    ny = Math.Clamp(project.Crop.Y + ny * project.Crop.Height, 0.0, 0.98);
+                    nw = Math.Clamp(nw * project.Crop.Width, 0.02, 1.0 - nx);
+                    nh = Math.Clamp(nh * project.Crop.Height, 0.02, 1.0 - ny);
+                }
+
+                int px = Math.Clamp((int)Math.Round(nx * subRefWidth), 0, Math.Max(0, subRefWidth - 12));
+                int py = Math.Clamp((int)Math.Round(ny * subRefHeight), 0, Math.Max(0, subRefHeight - 12));
+                int pw = Math.Clamp((int)Math.Round(nw * subRefWidth), 12, subRefWidth - px);
+                int ph = Math.Clamp((int)Math.Round(nh * subRefHeight), 12, subRefHeight - py);
+                pw = Math.Max(8, (pw / 2) * 2);
+                ph = Math.Max(8, (ph / 2) * 2);
+
+                if (string.Equals(ov.Type, "Text", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrWhiteSpace(ov.TextContent))
+                        continue;
+
+                    int centerX = Math.Clamp(px + pw / 2, 8, subRefWidth - 8);
+                    int centerY = Math.Clamp(py + ph / 2, 8, subRefHeight - 8);
+                    int scaledBannerFs = Math.Clamp((int)Math.Round(ov.TextFontSize * textScale), 16, 160);
+                    assTextBanners.Add(new AssPositionedTextBanner(
+                        Id: ov.Id,
+                        StartSeconds: Math.Max(0, ov.Start),
+                        EndSeconds: Math.Max(ov.Start + 0.1, ov.End),
+                        Text: ov.TextContent.Trim(),
+                        CenterX: centerX,
+                        CenterY: centerY,
+                        FontName: string.IsNullOrWhiteSpace(ov.TextFontFamily) ? "Segoe UI" : ov.TextFontFamily,
+                        FontSize: scaledBannerFs,
+                        Bold: ov.TextBold,
+                        TextColorHex: string.IsNullOrWhiteSpace(ov.TextColorHex) ? "#F5D06B" : ov.TextColorHex,
+                        BoxColorHex: string.IsNullOrWhiteSpace(ov.FillColorHex) ? "#101014" : ov.FillColorHex,
+                        BoxOpacity: Math.Clamp(ov.BackgroundOpacity * ov.Opacity, 0.0, 1.0)));
+                    continue;
+                }
+
+                string? fullImg = null;
+                if (string.Equals(ov.Type, "Image", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(ov.ImagePath))
+                {
+                    fullImg = Path.IsPathRooted(ov.ImagePath)
+                        ? ov.ImagePath
+                        : Path.Combine(project.WorkspaceDir, ov.ImagePath);
+                    if (!File.Exists(fullImg))
+                        continue;
+                }
+
+                bool alwaysOn = ov.Start <= 0.05 && ov.End >= targetDuration - 0.08;
+                IReadOnlyList<(double Start, double End)>? timedWindows = null;
+                if (ov.SyncWithSubtitlesOnly && project.Segments.Count > 0)
+                {
+                    timedWindows = BuildMergedDialogueWindows(project.Segments, Math.Max(0, ov.Start), Math.Max(ov.Start + 0.1, ov.End));
+                    if (timedWindows.Count == 0)
+                        continue; // Không có câu thoại nào trong vùng thời gian này -> giữ sạch 100% khung hình!
+                    alwaysOn = false;
+                }
+
+                resolvedOverlays.Add(new ResolvedVideoOverlay(
+                    Type: ov.Type,
+                    X: px,
+                    Y: py,
+                    Width: pw,
+                    Height: ph,
+                    StartSec: Math.Max(0, ov.Start),
+                    EndSec: Math.Max(ov.Start + 0.1, ov.End),
+                    AlwaysActive: alwaysOn,
+                    Opacity: Math.Clamp(ov.Opacity, 0.05, 1.0),
+                    FillColorHex: ov.FillColorHex,
+                    BlurStrength: Math.Clamp(ov.BlurStrength, 4, 40),
+                    FullImagePath: fullImg,
+                    FeatherEdges: ov.FeatherEdges,
+                    ActiveWindows: timedWindows));
+            }
         }
 
         string? assPathToBurn = null;
-        if (effectiveBurnSub && project.Segments.Count > 0 && (subtitleStyle == null || subtitleStyle.IsVisible))
+        bool wantDialogueSubs = effectiveBurnSub && project.Segments.Count > 0 && (subtitleStyle == null || subtitleStyle.IsVisible);
+        if (wantDialogueSubs || assTextBanners.Count > 0)
         {
-            progress?.Report("Đang tạo file phụ đề cứng .ass theo kiểu chữ đã thiết lập...");
+            progress?.Report("Đang tạo file phụ đề & tiêu đề .ass sắc nét...");
+            var segsToBurn = wantDialogueSubs ? project.Segments : Enumerable.Empty<SegmentItem>();
             await AssSubtitleGenerator.WriteFromSegmentsAsync(
-                project.Segments,
+                segsToBurn,
                 outAss,
                 subRefWidth,
                 subRefHeight,
                 subtitleStyle,
-                ct);
+                ct,
+                assTextBanners);
             assPathToBurn = outAss;
         }
 
-        progress?.Report("Đang mã hóa và xuất video hoàn chỉnh...");
+        progress?.Report("Đang mã hóa và xuất video hoàn chỉnh: 0%...");
 
         await _ffmpeg.ExportFinalVideoAsync(
             project.SourceVideo,
@@ -636,19 +1273,73 @@ public class DubbingPipeline
             effectiveOrigVol,
             effectiveDubVol,
             bgmPath,
-            blurBox,
+            blurBox: null,
             assPathToBurn,
             ct,
             videoClips: project.VideoClips,
             exportOptions: exportOptions,
-            cropBox: cropBox);
+            cropBox: cropBox,
+            canvasSpec: canvasSpec,
+            overlays: resolvedOverlays,
+            colorGrade: effectiveApplyColor ? project.ColorGrade : null,
+            progress: progress,
+            expectedTotalDurationSec: targetDuration,
+            customBgmPath: resolvedCustomBgm,
+            customBgmVolume: project.CustomBgmVolume,
+            customBgmAutoDuck: project.CustomBgmAutoDuck);
 
         if (effectiveExportSrt && project.Segments.Count > 0)
-            await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct);
+            await FfmpegService.ExportSrtAsync(project.Segments, outSrt, ct, subtitleStyle);
         else
             outSrt = string.Empty;
 
         progress?.Report($"Xuất thành công: {outVideo}");
         return (outVideo, outSrt);
+    }
+
+    /// <summary>
+    /// Gom các mốc thời gian có lời thoại gần nhau thành danh sách cửa sổ [Start..End] gọn nhẹ
+    /// để bộ lọc FFmpeg chỉ bật làm mờ phụ đề gốc đúng những giây có chữ xuất hiện.
+    /// </summary>
+    public static List<(double Start, double End)> BuildMergedDialogueWindows(
+        IEnumerable<SegmentItem> segments,
+        double clipMinSec,
+        double clipMaxSec,
+        double padSec = 0.08,
+        double initialMergeGapSec = 0.38,
+        int maxWindowsCap = 55)
+    {
+        var raw = segments
+            .Where(s => (!string.IsNullOrWhiteSpace(s.OriginalText) || !string.IsNullOrWhiteSpace(s.TranslatedText)) &&
+                        s.End > s.Start + 0.03)
+            .Select(s => (
+                Start: Math.Max(clipMinSec, Math.Round(s.Start - padSec, 3)),
+                End: Math.Min(clipMaxSec, Math.Round(s.End + padSec, 3))))
+            .Where(w => w.End > w.Start + 0.04)
+            .OrderBy(w => w.Start)
+            .ToList();
+
+        if (raw.Count == 0)
+            return raw;
+
+        double gapThreshold = initialMergeGapSec;
+        while (true)
+        {
+            var merged = new List<(double Start, double End)> { raw[0] };
+            for (int i = 1; i < raw.Count; i++)
+            {
+                var last = merged[^1];
+                var cur = raw[i];
+                if (cur.Start <= last.End + gapThreshold)
+                    merged[^1] = (last.Start, Math.Max(last.End, cur.End));
+                else
+                    merged.Add(cur);
+            }
+
+            if (merged.Count <= maxWindowsCap || gapThreshold >= 8.0)
+                return merged;
+
+            gapThreshold *= 1.65;
+        }
     }
 }

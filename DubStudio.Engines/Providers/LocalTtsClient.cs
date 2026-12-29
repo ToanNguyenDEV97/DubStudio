@@ -34,29 +34,59 @@ public static class LocalTtsClient
         var protocol = (config.LocalTtsProtocol ?? "OpenAiCompatible").Trim();
         var configuredVoice = string.IsNullOrWhiteSpace(config.LocalTtsVoice) ? "alloy" : config.LocalTtsVoice.Trim();
         var cleanOverride = voiceOverride?.Trim();
+
+        // Nếu câu này chọn một Hồ sơ Giọng Clone đã lưu (clone:<id>) -> tạo bản sao config tạm dùng đúng file mẫu của hồ sơ đó
+        var activeConfig = config;
+        if (!string.IsNullOrWhiteSpace(cleanOverride) &&
+            cleanOverride.StartsWith("clone:", StringComparison.OrdinalIgnoreCase) &&
+            config.SavedClonedVoices is { Count: > 0 })
+        {
+            var cloneId = cleanOverride["clone:".Length..].Trim();
+            var matchedClone = config.SavedClonedVoices.FirstOrDefault(c =>
+                string.Equals(c.Id, cloneId, StringComparison.OrdinalIgnoreCase));
+            if (matchedClone != null && File.Exists(matchedClone.SampleAudioPath))
+            {
+                activeConfig = new AppConfig
+                {
+                    LocalTtsEndpoint = config.LocalTtsEndpoint ?? string.Empty,
+                    LocalTtsApiKey = config.LocalTtsApiKey ?? string.Empty,
+                    LocalTtsProtocol = !string.IsNullOrWhiteSpace(matchedClone.EngineProtocol) &&
+                                       !string.Equals(matchedClone.EngineProtocol, "VieNeuSidecar", StringComparison.OrdinalIgnoreCase)
+                        ? matchedClone.EngineProtocol
+                        : (config.LocalTtsProtocol ?? "OpenAiCompatible"),
+                    LocalTtsModel = config.LocalTtsModel ?? "tts-1",
+                    LocalTtsVoice = config.LocalTtsVoice ?? "alloy",
+                    LocalTtsRefAudioPath = matchedClone.SampleAudioPath ?? string.Empty,
+                    LocalTtsRefText = matchedClone.SampleTranscript ?? string.Empty
+                };
+                protocol = activeConfig.LocalTtsProtocol ?? "OpenAiCompatible";
+                cleanOverride = "default";
+            }
+        }
+
         bool hasExplicitOverride =
             !string.IsNullOrWhiteSpace(cleanOverride) &&
             !string.Equals(cleanOverride, "default", StringComparison.OrdinalIgnoreCase) &&
-            !cleanOverride.EndsWith("Neural", StringComparison.OrdinalIgnoreCase);
+            !cleanOverride.Contains("Neural", StringComparison.OrdinalIgnoreCase);
 
         var effectiveVoice = hasExplicitOverride ? cleanOverride! : configuredVoice;
 
-        switch (protocol.ToLowerInvariant())
+        switch ((protocol ?? "OpenAiCompatible").ToLowerInvariant())
         {
             case "fishspeech":
-                await SynthesizeFishSpeechAsync(config, endpoint, text, effectiveVoice, outputPath, ct);
+                await SynthesizeFishSpeechAsync(activeConfig, endpoint, text, effectiveVoice, outputPath, ct);
                 break;
 
             case "vieneugradio":
-                await SynthesizeGradioOrHttpAsync(config, endpoint, text, effectiveVoice, outputPath, ct);
+                await SynthesizeGradioOrHttpAsync(activeConfig, endpoint, text, effectiveVoice, outputPath, ct);
                 break;
 
             case "f5tts":
-                await SynthesizeF5TtsAsync(config, endpoint, text, outputPath, ct);
+                await SynthesizeF5TtsAsync(activeConfig, endpoint, text, outputPath, ct);
                 break;
 
             default:
-                await SynthesizeOpenAiCompatibleAsync(config, endpoint, text, effectiveVoice, outputPath, ct);
+                await SynthesizeOpenAiCompatibleAsync(activeConfig, endpoint, text, effectiveVoice, outputPath, ct);
                 break;
         }
 

@@ -134,33 +134,40 @@ public class WhisperNetTranscriber : IAudioTranscriber
         using var processor = whisperFactory.CreateBuilder()
             .WithLanguage(langCode)
             .WithThreads(threads)
+            .WithNoContext()
             .Build();
 
-        var segments = new List<SegmentItem>();
+        var rawSegments = new List<SegmentItem>();
         string detectedLang = langCode;
         int id = 1;
 
-        await using var fileStream = File.OpenRead(wav16kPath);
-        await foreach (var result in processor.ProcessAsync(fileStream, ct))
+        await using (var fileStream = File.OpenRead(wav16kPath))
         {
-            var text = result.Text?.Trim() ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(text)) continue;
-
-            if (!string.IsNullOrWhiteSpace(result.Language))
-                detectedLang = result.Language;
-
-            segments.Add(new SegmentItem
+            await foreach (var result in processor.ProcessAsync(fileStream, ct))
             {
-                Id = id++,
-                Start = Math.Round(result.Start.TotalSeconds, 3),
-                End = Math.Round(result.End.TotalSeconds, 3),
-                OriginalText = text,
-                Status = "pending"
-            });
+                var text = result.Text?.Trim() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(text)) continue;
 
-            progress?.Report($"Đang tách thoại: {segments.Count} đoạn ({result.End:mm\\:ss})...");
+                if (!string.IsNullOrWhiteSpace(result.Language))
+                    detectedLang = result.Language;
+
+                rawSegments.Add(new SegmentItem
+                {
+                    Id = id++,
+                    Start = Math.Round(result.Start.TotalSeconds, 3),
+                    End = Math.Round(result.End.TotalSeconds, 3),
+                    OriginalText = text,
+                    Status = "pending"
+                });
+
+                progress?.Report($"Đang tách thoại: {rawSegments.Count} đoạn ({result.End:mm\\:ss})...");
+            }
         }
 
-        return new TranscriptionResult(detectedLang, segments);
+        var (cleanSegments, removedHallucinations) = WhisperAntiHallucinationFilter.FilterSegments(rawSegments, wav16kPath);
+        if (removedHallucinations > 0)
+            progress?.Report($"Đã tự động lọc bỏ {removedHallucinations} đoạn ảo giác / khoảng lặng nhạc nền.");
+
+        return new TranscriptionResult(detectedLang, cleanSegments);
     }
 }

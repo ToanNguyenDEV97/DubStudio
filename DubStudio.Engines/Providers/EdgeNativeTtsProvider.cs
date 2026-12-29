@@ -24,21 +24,58 @@ public class EdgeNativeTtsProvider : ITtsProvider
         @"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]",
         RegexOptions.Compiled);
 
+    // Bộ điều nhịp bắt tay WebSocket toàn cục: giãn cách tối thiểu 165ms giữa các lượt mở kết nối mới tránh bị Bing reset
+    private static readonly SemaphoreSlim HandshakePacerLock = new(1, 1);
+    private static long _lastHandshakeUtcTicks;
+
     private readonly EdgeDrmTokenGenerator _drm = new(TrustedClientToken);
 
     public string ProviderName => "Microsoft Edge TTS (C# Native)";
 
     /// <summary>
-    /// Danh sách giọng tiếng Việt phổ biến.
-    /// Lưu ý: đổi tên kiểu trả về nếu ITtsProvider của bạn dùng tên class khác (ví dụ TtsVoice).
+    /// Danh sách 370+ giọng Neural đa sắc thái trải rộng 28 ngôn ngữ &amp; quốc gia
+    /// (hỗ trợ biến thể cao độ &amp; nhịp đọc SSML cho Review Phim, Phân vai đa nhân vật và Kênh Global).
     /// </summary>
-    public IReadOnlyList<VoiceOption> GetAvailableVoices() => new List<VoiceOption>
+    public IReadOnlyList<VoiceOption> GetAvailableVoices() => EdgeVoiceCatalog.GetAllVoiceOptions();
+
+    public static (string BaseVoiceName, string PitchHz) ParseVoiceAndPitch(string? voiceId)
     {
-        new VoiceOption("vi-VN-HoaiMyNeural", "Nữ miền Bắc - Hoài My (Edge)", "Female"),
-        new VoiceOption("vi-VN-NamMinhNeural", "Nam miền Bắc - Nam Minh (Edge)", "Male"),
-        new VoiceOption("en-US-EmmaMultilingualNeural", "Đa ngôn ngữ - Emma (Edge)", "Female"),
-        new VoiceOption("en-US-AndrewMultilingualNeural", "Đa ngôn ngữ - Andrew (Edge)", "Male")
-    };
+        var (baseVoice, pitch, _) = ParseVoiceProsody(voiceId);
+        return (baseVoice, pitch);
+    }
+
+    public static (string BaseVoiceName, string PitchHz, double RateFactor) ParseVoiceProsody(string? voiceId)
+    {
+        if (string.IsNullOrWhiteSpace(voiceId))
+            return ("vi-VN-HoaiMyNeural", "+0Hz", 1.0);
+
+        string trimmed = voiceId.Trim();
+        int hashIdx = trimmed.IndexOf('#');
+        if (hashIdx <= 0)
+            return (trimmed, "+0Hz", 1.0);
+
+        string baseVoice = trimmed[..hashIdx].Trim();
+        string variant = trimmed[(hashIdx + 1)..].Trim().ToLowerInvariant();
+        var (pitch, rateFactor) = variant switch
+        {
+            "deep" => ("-6Hz", 0.98),
+            "bright" => ("+6Hz", 1.02),
+            "young" => ("+5Hz", 1.04),
+            "warm" => ("-4Hz", 0.97),
+            "review" => ("-2Hz", 1.07),
+            "drama" => ("-5Hz", 1.03),
+            "story" => ("-3Hz", 0.94),
+            _ when variant.EndsWith("hz", StringComparison.OrdinalIgnoreCase) => (
+                variant.StartsWith('+') || variant.StartsWith('-')
+                    ? trimmed[(hashIdx + 1)..].Trim()
+                    : $"+{trimmed[(hashIdx + 1)..].Trim()}",
+                1.0),
+            _ => ("+0Hz", 1.0)
+        };
+
+        return (string.IsNullOrWhiteSpace(baseVoice) ? "vi-VN-HoaiMyNeural" : baseVoice, pitch, rateFactor);
+    }
+
     public Task SynthesizeToFileAsync(
         string text,
         string voiceId,
@@ -48,10 +85,16 @@ public class EdgeNativeTtsProvider : ITtsProvider
         return SynthesizeAsync(text, voiceId, outputPath, speedMultiplier: 1.0, ct);
     }
 
-    /// <summary>
-    /// Hàm gọi chính tạo file MP3 trực tiếp qua WebSocket.
-    /// Đối chiếu lại tham số của ITtsProvider.SynthesizeAsync trong DubStudio.Core nếu khác thứ tự.
-    /// </summary>
+    public Task SynthesizeToFileAsync(
+        string text,
+        string voiceId,
+        string outputPath,
+        double speedMultiplier,
+        CancellationToken ct = default)
+    {
+        return SynthesizeAsync(text, voiceId, outputPath, speedMultiplier, ct);
+    }
+
     public async Task SynthesizeAsync(
         string text,
         string voiceId,
@@ -64,19 +107,24 @@ public class EdgeNativeTtsProvider : ITtsProvider
         if (string.IsNullOrWhiteSpace(cleanText))
             throw new ArgumentException("Nội dung cần đọc đang trống.", nameof(text));
 
-        var targetVoice = string.IsNullOrWhiteSpace(voiceId) ? "vi-VN-HoaiMyNeural" : voiceId.Trim();
-        var rateStr = FormatRate(speedMultiplier);
+        var (targetVoice, pitchStr, personaRate) = ParseVoiceProsody(voiceId);
+        var rateStr = FormatRate(speedMultiplier * personaRate);
 
         var dir = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
 
-        // Thử tối đa 2 lần: nếu lần 1 lỗi 403 do lệch đồng hồ Windows sẽ tự bù giờ và chạy lại
-        for (int attempt = 0; attempt < 2; attempt++)
+        const int maxAttempts = 2;
+        Exception? lastTransientEx = null;
+
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
         {
+            ct.ThrowIfCancellationRequested();
+            await PaceWebSocketHandshakeAsync(ct);
+
             using var ws = new ClientWebSocket();
             ws.Options.CollectHttpResponseDetails = true;
-            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
             ApplyEdgeHeaders(ws.Options);
 
             var connectionId = Guid.NewGuid().ToString("N");
@@ -87,9 +135,17 @@ public class EdgeNativeTtsProvider : ITtsProvider
                 $"&Sec-MS-GEC-Version={SecMsGecVersion}" +
                 $"&ConnectionId={connectionId}");
 
+            // Watchdog 7.5s cho gói âm thanh đầu tiên (cắt ngay các socket bị Bing treo ngầm thay vì chờ 22s)
+            using var attemptTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptTimeoutCts.CancelAfter(TimeSpan.FromSeconds(7.5));
+            var attemptToken = attemptTimeoutCts.Token;
+
             try
             {
-                await ws.ConnectAsync(uri, ct);
+                await ws.ConnectAsync(uri, attemptToken);
+                await SendConfigAndSsmlAsync(ws, targetVoice, rateStr, pitchStr, cleanText, attemptToken);
+                await ReceiveAudioToFileAsync(ws, outputPath, attemptTimeoutCts, attemptToken);
+                return;
             }
             catch (WebSocketException ex) when (attempt == 0 && ws.HttpStatusCode == HttpStatusCode.Forbidden)
             {
@@ -100,10 +156,44 @@ public class EdgeNativeTtsProvider : ITtsProvider
                     "Microsoft Edge TTS từ chối kết nối (HTTP 403). " +
                     "Kiểm tra lại hằng số Sec-MS-GEC v2 trong EdgeDrmTokenGenerator hoặc đồng bộ giờ Windows.", ex);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (
+                !ct.IsCancellationRequested &&
+                (ex is WebSocketException or IOException or InvalidOperationException or OperationCanceledException or TimeoutException))
+            {
+                lastTransientEx = ex is OperationCanceledException
+                    ? new TimeoutException("Kết nối Microsoft Edge TTS không phản hồi sau 7.5 giây, tự động mở lại kênh mới.", ex)
+                    : ex;
 
-            await SendConfigAndSsmlAsync(ws, targetVoice, rateStr, cleanText, ct);
-            await ReceiveAudioToFileAsync(ws, outputPath, ct);
-            return;
+                if (attempt < maxAttempts - 1)
+                    await Task.Delay(550 + Random.Shared.Next(40, 220), ct);
+            }
+        }
+
+        if (lastTransientEx != null)
+            throw lastTransientEx;
+    }
+
+    private static async Task PaceWebSocketHandshakeAsync(CancellationToken ct)
+    {
+        await HandshakePacerLock.WaitAsync(ct);
+        try
+        {
+            long nowTicks = DateTime.UtcNow.Ticks;
+            long elapsedMs = (nowTicks - _lastHandshakeUtcTicks) / TimeSpan.TicksPerMillisecond;
+            if (elapsedMs < 280)
+            {
+                int waitMs = (int)(280 - Math.Max(0, elapsedMs));
+                await Task.Delay(waitMs, ct);
+            }
+            _lastHandshakeUtcTicks = DateTime.UtcNow.Ticks;
+        }
+        finally
+        {
+            HandshakePacerLock.Release();
         }
     }
 
@@ -141,6 +231,7 @@ public class EdgeNativeTtsProvider : ITtsProvider
         ClientWebSocket ws,
         string voiceId,
         string rateStr,
+        string pitchStr,
         string cleanText,
         CancellationToken ct)
     {
@@ -159,96 +250,128 @@ public class EdgeNativeTtsProvider : ITtsProvider
 
         var requestId = Guid.NewGuid().ToString("N");
         var escaped = SecurityElement.Escape(cleanText) ?? cleanText;
+        var xmlLang = ExtractXmlLangFromVoiceId(voiceId);
         var ssml =
-            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
+            $"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{xmlLang}'>" +
             $"<voice name='{voiceId}'>" +
-            $"<prosody pitch='+0Hz' rate='{rateStr}' volume='+0%'>{escaped}</prosody>" +
+            $"<prosody pitch='{pitchStr}' rate='{rateStr}' volume='+0%'>{escaped}</prosody>" +
             "</voice></speak>";
 
         var ssmlMsg =
             $"X-RequestId:{requestId}\r\n" +
             "Content-Type:application/ssml+xml\r\n" +
-            $"X-Timestamp:{timestamp}Z\r\n" +
+            $"X-Timestamp:{timestamp}\r\n" +
             "Path:ssml\r\n\r\n" +
             ssml;
 
         await SendTextAsync(ws, ssmlMsg, ct);
     }
 
+    private static string ExtractXmlLangFromVoiceId(string? voiceId)
+    {
+        if (string.IsNullOrWhiteSpace(voiceId))
+            return "vi-VN";
+
+        var parts = voiceId.Trim().Split('-');
+        if (parts.Length >= 2 && parts[0].Length is >= 2 and <= 3 && parts[1].Length is >= 2 and <= 4)
+            return $"{parts[0]}-{parts[1]}";
+
+        return "en-US";
+    }
+
     private static async Task ReceiveAudioToFileAsync(
         ClientWebSocket ws,
         string outputPath,
+        CancellationTokenSource watchdogCts,
         CancellationToken ct)
     {
         var tempPath = outputPath + ".tmp";
         long totalAudioBytes = 0;
+        bool moveSucceeded = false;
+        bool extendedStreamingDeadline = false;
 
-        await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+        try
         {
-            var chunkBuffer = new byte[16 * 1024];
-            using var messageStream = new MemoryStream();
-
-            while (ws.State == WebSocketState.Open)
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
             {
-                messageStream.SetLength(0);
-                WebSocketReceiveResult result;
+                var chunkBuffer = new byte[16 * 1024];
+                using var messageStream = new MemoryStream();
 
-                do
+                while (ws.State == WebSocketState.Open)
                 {
-                    result = await ws.ReceiveAsync(chunkBuffer, ct);
+                    messageStream.SetLength(0);
+                    WebSocketReceiveResult result;
+
+                    do
+                    {
+                        result = await ws.ReceiveAsync(chunkBuffer, ct);
+                        if (result.MessageType == WebSocketMessageType.Close)
+                            break;
+
+                        messageStream.Write(chunkBuffer, 0, result.Count);
+                    }
+                    while (!result.EndOfMessage);
+
                     if (result.MessageType == WebSocketMessageType.Close)
                         break;
 
-                    messageStream.Write(chunkBuffer, 0, result.Count);
-                }
-                while (!result.EndOfMessage);
+                    var data = messageStream.GetBuffer();
+                    int len = (int)messageStream.Length;
 
-                if (result.MessageType == WebSocketMessageType.Close)
-                    break;
-
-                var data = messageStream.GetBuffer();
-                int len = (int)messageStream.Length;
-
-                if (result.MessageType == WebSocketMessageType.Text)
-                {
-                    var textPayload = Encoding.UTF8.GetString(data, 0, len);
-                    if (textPayload.Contains("Path:turn.end", StringComparison.OrdinalIgnoreCase))
-                        break;
-                }
-                else if (result.MessageType == WebSocketMessageType.Binary && len >= 2)
-                {
-                    int headerLen = (data[0] << 8) | data[1];
-                    int audioOffset = 2 + headerLen;
-                    if (audioOffset <= len)
+                    if (result.MessageType == WebSocketMessageType.Text)
                     {
-                        var headerText = Encoding.UTF8.GetString(data, 2, headerLen);
-                        if (headerText.Contains("Path:audio", StringComparison.OrdinalIgnoreCase))
+                        var textPayload = Encoding.UTF8.GetString(data, 0, len);
+                        if (textPayload.Contains("Path:turn.end", StringComparison.OrdinalIgnoreCase))
+                            break;
+                    }
+                    else if (result.MessageType == WebSocketMessageType.Binary && len >= 2)
+                    {
+                        int headerLen = (data[0] << 8) | data[1];
+                        int audioOffset = 2 + headerLen;
+                        if (audioOffset <= len)
                         {
-                            int audioLen = len - audioOffset;
-                            if (audioLen > 0)
+                            var headerText = Encoding.UTF8.GetString(data, 2, headerLen);
+                            if (headerText.Contains("Path:audio", StringComparison.OrdinalIgnoreCase))
                             {
-                                await fs.WriteAsync(data.AsMemory(audioOffset, audioLen), ct);
-                                totalAudioBytes += audioLen;
+                                int audioLen = len - audioOffset;
+                                if (audioLen > 0)
+                                {
+                                    // Ngay khi nhận được byte âm thanh đầu tiên -> nới thời hạn nhận luồng lên 20s cho các câu dài
+                                    if (!extendedStreamingDeadline)
+                                    {
+                                        extendedStreamingDeadline = true;
+                                        try { watchdogCts.CancelAfter(TimeSpan.FromSeconds(20)); } catch { }
+                                    }
+
+                                    await fs.WriteAsync(data.AsMemory(audioOffset, audioLen), ct);
+                                    totalAudioBytes += audioLen;
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        if (ws.State == WebSocketState.Open)
+            if (ws.State == WebSocketState.Open)
+            {
+                try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", CancellationToken.None); }
+                catch { /* bỏ qua lỗi đóng kết nối */ }
+            }
+
+            if (totalAudioBytes == 0)
+                throw new InvalidOperationException("Không nhận được dữ liệu âm thanh nào từ Microsoft Edge TTS.");
+
+            File.Move(tempPath, outputPath, overwrite: true);
+            moveSucceeded = true;
+        }
+        finally
         {
-            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", CancellationToken.None); }
-            catch { /* bỏ qua lỗi đóng kết nối */ }
+            // Tuyệt đối không bao giờ để lại file .tmp 0 byte trên ổ đĩa khi kết nối bị đứt giữa chừng
+            if (!moveSucceeded)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
-
-        if (totalAudioBytes == 0)
-        {
-            if (File.Exists(tempPath)) File.Delete(tempPath);
-            throw new InvalidOperationException("Không nhận được dữ liệu âm thanh nào từ Microsoft Edge TTS.");
-        }
-
-        File.Move(tempPath, outputPath, overwrite: true);
     }
 
     private static Task SendTextAsync(ClientWebSocket ws, string message, CancellationToken ct)

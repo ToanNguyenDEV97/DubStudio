@@ -2,9 +2,11 @@ namespace DubStudio.Core.Models;
 
 public class ExportOptions
 {
+    /// <summary>"Video" | "AudioOnly" | "SubtitlesOnly"</summary>
+    public string ExportTargetMode { get; set; } = "Video";
     public string OutputFileName { get; set; } = "output";
     public string OutputDirectory { get; set; } = string.Empty;
-    public string ContainerFormat { get; set; } = "mp4"; // mp4, mov, mkv
+    public string ContainerFormat { get; set; } = "mp4"; // mp4, mov, mkv, mp3, wav
 
     /// <summary>
     /// 0 = Giữ nguyên gốc; 480, 720, 1080, 1440, 2160 (tính theo cạnh ngắn để giữ đúng cả video ngang 16:9 lẫn dọc 9:16)
@@ -40,7 +42,11 @@ public class ExportOptions
     public bool BurnSubtitles { get; set; } = true;
     public bool ExportSrt { get; set; } = true;
     public bool ApplyBlurBox { get; set; } = true;
+    public bool ApplyOverlays { get; set; } = true;
     public bool ApplyCrop { get; set; } = true;
+    public bool ApplyCanvasFill { get; set; } = true;
+    public bool ApplyColorGrade { get; set; } = true;
+    public bool ApplyCustomBgm { get; set; } = true;
     public bool OpenFolderAfterExport { get; set; } = true;
 
     public string GetFullVideoPath()
@@ -54,6 +60,21 @@ public class ExportOptions
     {
         var safeName = SanitizeFileName(OutputFileName);
         return Path.Combine(OutputDirectory, $"{safeName}.srt");
+    }
+
+    public string GetFullAssPath()
+    {
+        var safeName = SanitizeFileName(OutputFileName);
+        return Path.Combine(OutputDirectory, $"{safeName}.ass");
+    }
+
+    public string GetFullAudioPath()
+    {
+        var ext = string.IsNullOrWhiteSpace(ContainerFormat) ? "mp3" : ContainerFormat.TrimStart('.').ToLowerInvariant();
+        if (ext is not ("mp3" or "wav"))
+            ext = "mp3";
+        var safeName = SanitizeFileName(OutputFileName);
+        return Path.Combine(OutputDirectory, $"{safeName}.{ext}");
     }
 
     private static string SanitizeFileName(string? raw)

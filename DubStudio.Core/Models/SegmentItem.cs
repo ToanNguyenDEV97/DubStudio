@@ -9,10 +9,12 @@ public class SegmentItem : ObservableObject
     private double _start;
     private double _end;
     private string _speaker = string.Empty;
+    private string _speakerGender = string.Empty;
     private string _voiceId = "vi-VN-NamMinhNeural";
     private string _originalText = string.Empty;
     private string _translatedText = string.Empty;
     private string? _audioFile;
+    private string _ttsCacheHash = string.Empty;
     private double _ttsDuration;
     private double _speedRatio = 1.0;
     private string _status = "pending";
@@ -54,13 +56,32 @@ public class SegmentItem : ObservableObject
     public string Speaker
     {
         get => _speaker;
-        set => SetProperty(ref _speaker, value);
+        set
+        {
+            if (SetProperty(ref _speaker, value))
+                OnPropertyChanged(nameof(SpeakerAndVoiceBadge));
+        }
+    }
+
+    /// <summary>Giới tính nhân vật do AI suy luận từ ngữ cảnh / khung hình ("Male" | "Female" | "").</summary>
+    public string SpeakerGender
+    {
+        get => _speakerGender;
+        set
+        {
+            if (SetProperty(ref _speakerGender, value))
+                OnPropertyChanged(nameof(SpeakerAndVoiceBadge));
+        }
     }
 
     public string VoiceId
     {
         get => _voiceId;
-        set => SetProperty(ref _voiceId, value);
+        set
+        {
+            if (SetProperty(ref _voiceId, value))
+                OnPropertyChanged(nameof(SpeakerAndVoiceBadge));
+        }
     }
 
     public string OriginalText
@@ -79,6 +100,13 @@ public class SegmentItem : ObservableObject
     {
         get => _audioFile;
         set => SetProperty(ref _audioFile, value);
+    }
+
+    /// <summary>Mã băm nội dung TTS (lời đọc + giọng + tốc độ tối đa + slot) để bỏ qua tạo lại các câu chưa thay đổi.</summary>
+    public string TtsCacheHash
+    {
+        get => _ttsCacheHash;
+        set => SetProperty(ref _ttsCacheHash, value);
     }
 
     public double TtsDuration
@@ -121,4 +149,101 @@ public class SegmentItem : ObservableObject
     public string DurationDisplay => TtsDuration > 0
         ? $"{TtsDuration:0.0}s / {SlotDuration:0.0}s ({SpeedRatio:0.00}x)"
         : $"-- / {SlotDuration:0.0}s";
+
+    [JsonIgnore]
+    public string SpeakerAndVoiceBadge
+    {
+        get
+        {
+            bool isRealMic = string.Equals(_voiceId?.Trim(), "mic_recorded", StringComparison.OrdinalIgnoreCase);
+            string voiceShort = FormatShortVoiceName(_voiceId);
+            if (isRealMic)
+                return $"🎙 {voiceShort}";
+
+            if (string.IsNullOrWhiteSpace(_speaker))
+                return $"🔊 {voiceShort}";
+
+            string spkLabel = FormatFriendlySpeakerName(_speaker);
+            string genderSym = _speakerGender switch
+            {
+                "Male" => " ♂",
+                "Female" => " ♀",
+                _ => string.Empty
+            };
+            return $"👤 {spkLabel}{genderSym} · {voiceShort}";
+        }
+    }
+
+    public static string FormatFriendlySpeakerName(string? rawSpeaker)
+    {
+        if (string.IsNullOrWhiteSpace(rawSpeaker))
+            return "Vai 1";
+
+        string s = rawSpeaker.Trim();
+        if (s.StartsWith("SPEAKER_", StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(s["SPEAKER_".Length..], out int idx))
+        {
+            return $"Vai {idx + 1}";
+        }
+        return s;
+    }
+
+    public static string FormatShortVoiceName(string? voiceId)
+    {
+        if (string.IsNullOrWhiteSpace(voiceId))
+            return "Mặc định";
+
+        string v = voiceId.Trim();
+        if (string.Equals(v, "mic_recorded", StringComparison.OrdinalIgnoreCase))
+            return "Thu Mic thật";
+        if (v.StartsWith("clone:", StringComparison.OrdinalIgnoreCase))
+            return "Giọng Clone";
+
+        string suffixBadge = string.Empty;
+        int hashIdx = v.IndexOf('#');
+        if (hashIdx > 0)
+        {
+            string tag = v[(hashIdx + 1)..].ToLowerInvariant();
+            suffixBadge = tag switch
+            {
+                "review" => " (Review)",
+                "deep" => " (Trầm)",
+                "warm" => " (Dịu)",
+                "young" => " (Trẻ)",
+                "bright" => " (Sáng)",
+                "drama" => " (Cổ trang)",
+                "story" => " (Truyện)",
+                _ => string.Empty
+            };
+            v = v[..hashIdx];
+        }
+
+        string actor = v switch
+        {
+            "vi-VN-NamMinhNeural" => "Nam Minh",
+            "vi-VN-HoaiMyNeural" => "Hoài My",
+            _ => CleanNeuralActorName(v)
+        };
+
+        string full = $"{actor}{suffixBadge}";
+        return full.Length > 22 ? full[..22] : full;
+    }
+
+    private static string CleanNeuralActorName(string rawId)
+    {
+        string s = rawId;
+        if (s.EndsWith("MultilingualNeural", StringComparison.OrdinalIgnoreCase))
+            s = s[..^"MultilingualNeural".Length];
+        else if (s.EndsWith("Neural", StringComparison.OrdinalIgnoreCase))
+            s = s[..^"Neural".Length];
+
+        int lastDash = s.LastIndexOf('-');
+        if (lastDash >= 2 && lastDash + 1 < s.Length)
+        {
+            string langPrefix = s[..Math.Min(2, s.Length)].ToUpperInvariant();
+            string name = s[(lastDash + 1)..];
+            return langPrefix == "VI" ? name : $"{name} ({langPrefix})";
+        }
+        return s;
+    }
 }

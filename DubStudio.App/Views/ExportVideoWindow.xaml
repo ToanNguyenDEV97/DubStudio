@@ -29,6 +29,94 @@
         <!-- NỘI DUNG CẤU HÌNH -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,4,0">
+                <!-- THANH CHỌN CHẾ ĐỘ ĐẦU RA: VIDEO | NHÁP CAPCUT PC | CHỈ ÂM THANH | CHỈ PHỤ ĐỀ -->
+                <Border Background="#18181E" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="4" Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <RadioButton x:Name="RadExportVideo" Grid.Column="0" IsChecked="True" Cursor="Hand" Checked="ExportMode_Changed">
+                            <RadioButton.Template>
+                                <ControlTemplate TargetType="RadioButton">
+                                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="6,7">
+                                        <TextBlock Text="🎬 Video hoàn chỉnh" FontSize="11.3" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#2A2315"/>
+                                            <Setter Property="Foreground" Value="#F5D06B"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="False">
+                                            <Setter Property="Foreground" Value="#9A9AA8"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </RadioButton.Template>
+                        </RadioButton>
+
+                        <RadioButton x:Name="RadExportCapCutDraft" Grid.Column="1" Cursor="Hand" Checked="ExportMode_Changed">
+                            <RadioButton.Template>
+                                <ControlTemplate TargetType="RadioButton">
+                                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="6,7">
+                                        <TextBlock Text="✂ Nháp CapCut PC" FontSize="11.3" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#251A2E"/>
+                                            <Setter Property="Foreground" Value="#E879F9"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="False">
+                                            <Setter Property="Foreground" Value="#9A9AA8"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </RadioButton.Template>
+                        </RadioButton>
+
+                        <RadioButton x:Name="RadExportAudioOnly" Grid.Column="2" Cursor="Hand" Checked="ExportMode_Changed">
+                            <RadioButton.Template>
+                                <ControlTemplate TargetType="RadioButton">
+                                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="6,7">
+                                        <TextBlock Text="🔊 Chỉ Âm thanh" FontSize="11.3" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#172830"/>
+                                            <Setter Property="Foreground" Value="#67E8F9"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="False">
+                                            <Setter Property="Foreground" Value="#9A9AA8"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </RadioButton.Template>
+                        </RadioButton>
+
+                        <RadioButton x:Name="RadExportSubOnly" Grid.Column="3" Cursor="Hand" Checked="ExportMode_Changed">
+                            <RadioButton.Template>
+                                <ControlTemplate TargetType="RadioButton">
+                                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="6,7">
+                                        <TextBlock Text="📄 Chỉ Phụ đề" FontSize="11.3" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#1A2922"/>
+                                            <Setter Property="Foreground" Value="#6EE7B7"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="False">
+                                            <Setter Property="Foreground" Value="#9A9AA8"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </RadioButton.Template>
+                        </RadioButton>
+                    </Grid>
+                </Border>
+
                 <!-- NHÓM 1: TÊN FILE & ĐẦU RA -->
                 <Border Background="#18181E" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="13,11" Margin="0,0,0,10">
                     <StackPanel>
@@ -65,7 +153,7 @@
                 </Border>
 
                 <!-- NHÓM 2: THÔNG SỐ VIDEO -->
-                <Border Background="#18181E" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="13,11" Margin="0,0,0,10">
+                <Border x:Name="CardVideoSettings" Background="#18181E" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="13,11" Margin="0,0,0,10">
                     <StackPanel>
                         <TextBlock Text="THÔNG SỐ VIDEO" FontSize="10.5" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,9"/>
 
@@ -143,11 +231,11 @@
                 </Border>
 
                 <!-- NHÓM 3: ÂM THANH & PHỤ ĐỀ -->
-                <Border Background="#18181E" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="13,11">
+                <Border x:Name="CardAudioAndOverlays" Background="#18181E" BorderBrush="#262630" BorderThickness="1" CornerRadius="9" Padding="13,11">
                     <StackPanel>
-                        <TextBlock Text="ÂM THANH &amp; LỚP PHỦ" FontSize="10.5" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,9"/>
+                        <TextBlock x:Name="TxtCard3Header" Text="ÂM THANH &amp; LỚP PHỦ" FontSize="10.5" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,9"/>
 
-                        <Grid Margin="0,0,0,10">
+                        <Grid x:Name="RowAudioEncoding" Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="105"/>
                                 <ColumnDefinition Width="*"/>
@@ -171,7 +259,7 @@
                             </ComboBox>
                         </Grid>
 
-                        <Grid Margin="0,0,0,10">
+                        <Grid x:Name="RowAudioMixSliders" Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="16"/>
@@ -198,8 +286,11 @@
                         <UniformGrid Columns="2">
                             <CheckBox x:Name="ChkBurnSub" Content="Đóng phụ đề cứng vào video (.ass)" IsChecked="True" Margin="0,0,0,6"/>
                             <CheckBox x:Name="ChkExportSrt" Content="Xuất kèm tệp phụ đề rời (.srt)" IsChecked="True" Margin="0,0,0,6"/>
-                            <CheckBox x:Name="ChkApplyBlur" Content="Áp dụng khung làm mờ (Mosaic)" IsChecked="True" Margin="0,0,0,6"/>
+                            <CheckBox x:Name="ChkApplyBlur" Content="Áp dụng lớp phủ (Làm mờ, Khối che, Logo)" IsChecked="True" Margin="0,0,0,6"/>
                             <CheckBox x:Name="ChkApplyCrop" Content="Áp dụng khung cắt tỉ lệ (Crop)" IsChecked="True" Margin="0,0,0,6" Checked="CropToggle_Changed" Unchecked="CropToggle_Changed"/>
+                            <CheckBox x:Name="ChkApplyCanvas" Content="Áp dụng Nền mờ lấp đầy khung hình" IsChecked="True" Margin="0,0,0,6" Checked="CropToggle_Changed" Unchecked="CropToggle_Changed"/>
+                            <CheckBox x:Name="ChkApplyColor" Content="Áp dụng bộ lọc Chỉnh màu &amp; Ánh sáng" IsChecked="True" Margin="0,0,0,6"/>
+                            <CheckBox x:Name="ChkApplyCustomBgm" Content="Trộn kèm Nhạc nền ngoài (Custom BGM)" IsChecked="True" Margin="0,0,0,6"/>
                             <CheckBox x:Name="ChkOpenFolder" Content="Mở thư mục sau khi xuất xong" IsChecked="True"/>
                         </UniformGrid>
                     </StackPanel>

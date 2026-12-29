@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using DubStudio.Core.Models;
+using DubStudio.Engines.Exporters;
 using Microsoft.Win32;
 
 namespace DubStudio.App.Views;
@@ -10,6 +11,8 @@ public partial class ExportVideoWindow : Window
 {
     private readonly ProjectData _project;
     private readonly double _editedDuration;
+    private readonly string _normalExportDir;
+    private readonly CapCutRootDetection _capcutDetection;
 
     public ExportOptions ResultOptions { get; private set; } = new();
 
@@ -26,33 +29,59 @@ public partial class ExportVideoWindow : Window
         _editedDuration = Math.Max(0.1, editedDuration > 0 ? editedDuration : project.VideoDuration);
 
         var baseName = Path.GetFileNameWithoutExtension(project.SourceVideo);
-        TxtFileName.Text = $"{baseName}_dub_{DateTime.Now:yyyyMMdd_HHmm}";
-        TxtOutputDir.Text = !string.IsNullOrWhiteSpace(config.CustomExportDirectory)
+        string suffix = project.IsAiSubtitlesOnly ? "sub" : "dub";
+        TxtFileName.Text = $"{baseName}_{suffix}_{DateTime.Now:yyyyMMdd_HHmm}";
+        _normalExportDir = !string.IsNullOrWhiteSpace(config.CustomExportDirectory)
             ? config.CustomExportDirectory
             : project.WorkspaceDir;
+        _capcutDetection = CapCutDraftExporter.DetectCapCutDraftsDirectory();
+        TxtOutputDir.Text = _normalExportDir;
 
-        SliderExpOrigVol.Value = Math.Clamp(origVolume, 0, 1);
-        SliderExpDubVol.Value = Math.Clamp(dubVolume, 0, 1.5);
+        double initOrig = project.IsAiSubtitlesOnly ? 1.0 : origVolume;
+        double initDub = project.IsAiSubtitlesOnly ? 0.0 : dubVolume;
+        SliderExpOrigVol.Value = Math.Clamp(initOrig, 0, 1);
+        SliderExpDubVol.Value = Math.Clamp(initDub, 0, 1.5);
         TxtExpOrigVol.Text = $"{SliderExpOrigVol.Value * 100:0}%";
         TxtExpDubVol.Text = $"{SliderExpDubVol.Value * 100:0}%";
+        SliderExpDubVol.IsEnabled = !project.IsAiSubtitlesOnly;
+
+        RadExportSubOnly.IsEnabled = project.Segments.Count > 0;
 
         ChkBurnSub.IsChecked = activeStyle.IsVisible && project.Segments.Count > 0;
         ChkBurnSub.IsEnabled = project.Segments.Count > 0;
         ChkExportSrt.IsChecked = project.Segments.Count > 0;
         ChkExportSrt.IsEnabled = project.Segments.Count > 0;
-        ChkApplyBlur.IsChecked = project.BlurEnabled;
-        ChkApplyBlur.IsEnabled = project.BlurEnabled;
+        project.EnsureOverlaysInitialized(_editedDuration);
+        bool hasAnyOverlay = project.OverlaysTrackVisible &&
+                             (project.Overlays.Any(o => o.IsEnabled) || project.BlurEnabled);
+        ChkApplyBlur.IsChecked = hasAnyOverlay;
+        ChkApplyBlur.IsEnabled = hasAnyOverlay;
+
         bool hasCrop = project.Crop?.HasEffectiveCrop == true;
         ChkApplyCrop.IsChecked = hasCrop;
         ChkApplyCrop.IsEnabled = hasCrop;
 
-        var (effW, effH) = project.GetEffectiveVideoDimensions();
+        bool hasCanvas = project.Canvas?.HasEffectiveCanvas == true;
+        ChkApplyCanvas.IsChecked = hasCanvas;
+        ChkApplyCanvas.IsEnabled = hasCanvas;
+
+        bool hasColor = project.ColorGrade?.HasEffectiveColorGrade == true;
+        ChkApplyColor.IsChecked = hasColor;
+        ChkApplyColor.IsEnabled = hasColor;
+
+        bool hasCustomBgm = !string.IsNullOrWhiteSpace(project.CustomBgmPath);
+        ChkApplyCustomBgm.IsChecked = hasCustomBgm;
+        ChkApplyCustomBgm.IsEnabled = hasCustomBgm;
+
+        var (outCanvasW, outCanvasH) = project.GetOutputCanvasDimensions();
         int clipCount = Math.Max(1, project.VideoClips.Count);
-        string dimSummary = hasCrop
-            ? $"{project.VideoWidth}×{project.VideoHeight} (Crop → {effW}×{effH})"
+        int ovCount = project.OverlaysTrackVisible ? project.Overlays.Count(o => o.IsEnabled) : 0;
+        string dimSummary = (hasCrop || hasCanvas)
+            ? $"{project.VideoWidth}×{project.VideoHeight} → {outCanvasW}×{outCanvasH}"
             : $"{project.VideoWidth}×{project.VideoHeight}";
+        string ovSummary = ovCount > 0 ? $" · {ovCount} lớp phủ" : "";
         TxtProjectSummary.Text =
-            $"{dimSummary} · {project.VideoFps:0.##} fps · {clipCount} đoạn video · {project.Segments.Count} câu phụ đề";
+            $"{dimSummary} · {project.VideoFps:0.##} fps · {clipCount} đoạn video{ovSummary} · {project.Segments.Count} câu phụ đề";
 
         UpdateEstimatePreview();
     }
@@ -62,6 +91,106 @@ public partial class ExportVideoWindow : Window
 
     private static int GetSelectedIntTag(ComboBox combo, int fallback) =>
         int.TryParse(GetSelectedTag(combo, fallback.ToString()), out var val) ? val : fallback;
+
+    private string GetCurrentExportTargetMode()
+    {
+        if (RadExportCapCutDraft?.IsChecked == true) return "CapCutDraft";
+        if (RadExportAudioOnly?.IsChecked == true) return "AudioOnly";
+        if (RadExportSubOnly?.IsChecked == true) return "SubtitlesOnly";
+        return "Video";
+    }
+
+    private void ExportMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || CmbFormat == null) return;
+        string mode = GetCurrentExportTargetMode();
+
+        CmbFormat.Items.Clear();
+        if (mode == "CapCutDraft")
+        {
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "capcut", Content = "CAPCUT", IsSelected = true });
+            CmbFormat.IsEnabled = false;
+            TxtOutputDir.Text = _capcutDetection.DraftsDirectory;
+
+            CardVideoSettings.Visibility = Visibility.Collapsed;
+            RowAudioEncoding.Visibility = Visibility.Collapsed;
+            RowAudioMixSliders.Visibility = Visibility.Visible;
+            TxtCard3Header.Text = "ÂM LƯỢNG TRACK ĐƯA SANG DỰ ÁN NHÁP CAPCUT PC";
+            ChkBurnSub.Visibility = Visibility.Collapsed;
+            ChkExportSrt.Visibility = Visibility.Collapsed;
+            ChkApplyBlur.Visibility = Visibility.Collapsed;
+            ChkApplyCrop.Visibility = Visibility.Collapsed;
+            ChkApplyCanvas.Visibility = Visibility.Collapsed;
+            ChkApplyColor.Visibility = Visibility.Collapsed;
+            ChkApplyCustomBgm.Visibility = Visibility.Collapsed;
+        }
+        else if (mode == "AudioOnly")
+        {
+            if (string.Equals(TxtOutputDir.Text, _capcutDetection.DraftsDirectory, StringComparison.OrdinalIgnoreCase))
+                TxtOutputDir.Text = _normalExportDir;
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "mp3", Content = "MP3", IsSelected = true });
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "wav", Content = "WAV" });
+            CmbFormat.IsEnabled = true;
+
+            CardVideoSettings.Visibility = Visibility.Collapsed;
+            RowAudioEncoding.Visibility = Visibility.Visible;
+            RowAudioMixSliders.Visibility = Visibility.Visible;
+            TxtCard3Header.Text = "ÂM THANH TRỘN & TỆP KÈM THEO";
+            ChkBurnSub.Visibility = Visibility.Collapsed;
+            ChkApplyBlur.Visibility = Visibility.Collapsed;
+            ChkApplyCrop.Visibility = Visibility.Collapsed;
+            ChkApplyCanvas.Visibility = Visibility.Collapsed;
+            ChkApplyColor.Visibility = Visibility.Collapsed;
+            ChkApplyCustomBgm.Visibility = Visibility.Visible;
+            ChkExportSrt.Visibility = Visibility.Visible;
+
+            // Khi xuất riêng Audio thuyết minh, mặc định để Tiếng gốc 0% (chỉ lấy voice sạch) trừ khi dự án chưa có câu thuyết minh
+            if (!_project.IsAiSubtitlesOnly && _project.Segments.Any(s => !string.IsNullOrWhiteSpace(s.AudioFile)))
+                SliderExpOrigVol.Value = 0.0;
+        }
+        else if (mode == "SubtitlesOnly")
+        {
+            if (string.Equals(TxtOutputDir.Text, _capcutDetection.DraftsDirectory, StringComparison.OrdinalIgnoreCase))
+                TxtOutputDir.Text = _normalExportDir;
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "srt", Content = "SRT+ASS", IsSelected = true });
+            CmbFormat.IsEnabled = false;
+
+            CardVideoSettings.Visibility = Visibility.Collapsed;
+            RowAudioEncoding.Visibility = Visibility.Collapsed;
+            RowAudioMixSliders.Visibility = Visibility.Collapsed;
+            TxtCard3Header.Text = "TÙY CHỌN XUẤT PHỤ ĐỀ TỨC THÌ";
+            ChkBurnSub.Visibility = Visibility.Collapsed;
+            ChkExportSrt.Visibility = Visibility.Collapsed;
+            ChkApplyBlur.Visibility = Visibility.Collapsed;
+            ChkApplyCrop.Visibility = Visibility.Collapsed;
+            ChkApplyCanvas.Visibility = Visibility.Collapsed;
+            ChkApplyColor.Visibility = Visibility.Collapsed;
+            ChkApplyCustomBgm.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            if (string.Equals(TxtOutputDir.Text, _capcutDetection.DraftsDirectory, StringComparison.OrdinalIgnoreCase))
+                TxtOutputDir.Text = _normalExportDir;
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "mp4", Content = "MP4", IsSelected = true });
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "mov", Content = "MOV" });
+            CmbFormat.Items.Add(new ComboBoxItem { Tag = "mkv", Content = "MKV" });
+            CmbFormat.IsEnabled = true;
+
+            CardVideoSettings.Visibility = Visibility.Visible;
+            RowAudioEncoding.Visibility = Visibility.Visible;
+            RowAudioMixSliders.Visibility = Visibility.Visible;
+            TxtCard3Header.Text = "ÂM THANH & LỚP PHỦ";
+            ChkBurnSub.Visibility = Visibility.Visible;
+            ChkExportSrt.Visibility = Visibility.Visible;
+            ChkApplyBlur.Visibility = Visibility.Visible;
+            ChkApplyCrop.Visibility = Visibility.Visible;
+            ChkApplyCanvas.Visibility = Visibility.Visible;
+            ChkApplyColor.Visibility = Visibility.Visible;
+            ChkApplyCustomBgm.Visibility = Visibility.Visible;
+        }
+
+        UpdateEstimatePreview();
+    }
 
     private void ExportParam_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -98,9 +227,35 @@ public partial class ExportVideoWindow : Window
     private (int OutW, int OutH) ComputeOutputDimensions(int targetShortSide)
     {
         bool useCrop = ChkApplyCrop?.IsChecked == true && _project.Crop?.HasEffectiveCrop == true;
-        var (baseW, baseH) = useCrop
+        bool useCanvas = ChkApplyCanvas?.IsChecked == true && _project.Canvas?.HasEffectiveCanvas == true;
+
+        var (fgW, fgH) = useCrop
             ? _project.GetEffectiveVideoDimensions()
             : (Math.Max(2, _project.VideoWidth), Math.Max(2, _project.VideoHeight));
+
+        int baseW = fgW;
+        int baseH = fgH;
+        if (useCanvas && _project.Canvas!.HasCustomRatio)
+        {
+            var canvasRatio = VideoCropConfig.TryGetPresetRatio(_project.Canvas.AspectRatio);
+            if (canvasRatio.HasValue)
+            {
+                int baseShort = Math.Max(32, Math.Min(fgW, fgH));
+                if (canvasRatio.Value < 1.0)
+                {
+                    baseW = baseShort;
+                    baseH = (int)Math.Round(baseShort / canvasRatio.Value);
+                }
+                else
+                {
+                    baseH = baseShort;
+                    baseW = (int)Math.Round(baseShort * canvasRatio.Value);
+                }
+                baseW = Math.Max(2, (baseW / 2) * 2);
+                baseH = Math.Max(2, (baseH / 2) * 2);
+            }
+        }
+
         int srcW = Math.Max(2, baseW);
         int srcH = Math.Max(2, baseH);
         if (targetShortSide <= 0) return (srcW, srcH);
@@ -128,10 +283,43 @@ public partial class ExportVideoWindow : Window
 
     private void UpdateEstimatePreview()
     {
+        string mode = GetCurrentExportTargetMode();
+        int audioKbps = GetSelectedIntTag(CmbAudioBitrate, 192);
+
+        if (mode == "CapCutDraft")
+        {
+            int voiceCount = _project.Segments.Count(s => !string.IsNullOrWhiteSpace(s.AudioFile));
+            TxtEstimateSummary.Text =
+                $"⚡ Xuất tức thì (< 1 giây) · {_project.Segments.Count} thẻ phụ đề Text · {voiceCount} file Audio thuyết minh";
+            TxtEstimateDetail.Text = _capcutDetection.IsCapCutInstalled
+                ? $"✓ Đã tự trỏ vào thư mục Nháp CapCut PC trên máy: {TxtOutputDir.Text}"
+                : $"Tạo thư mục dự án CapCut PC (draft_content.json) tại: {TxtOutputDir.Text}";
+            return;
+        }
+
+        if (mode == "SubtitlesOnly")
+        {
+            TxtEstimateSummary.Text = $"⚡ Xuất tức thì (< 1 giây) · {_project.Segments.Count} câu phụ đề";
+            TxtEstimateDetail.Text = "Tạo đồng thời tệp .SRT (chuẩn Unicode) và .ASS (giữ nguyên Font, Màu, Viền & Song ngữ)";
+            return;
+        }
+
+        if (mode == "AudioOnly")
+        {
+            string audFmt = GetSelectedTag(CmbFormat, "mp3").ToUpperInvariant();
+            double audMB = audFmt == "WAV"
+                ? (_editedDuration * 44100.0 * 4.0) / (1024.0 * 1024.0)
+                : (audioKbps * _editedDuration) / 8.0 / 1024.0;
+            TxtEstimateSummary.Text =
+                $"⚡ Xuất siêu tốc (~1–2 giây) · Thời lượng: {TimeSpan.FromSeconds(_editedDuration):mm\\:ss} · ~{Math.Max(0.2, audMB):0.1} MB";
+            TxtEstimateDetail.Text =
+                $"Đầu ra âm thanh thuần: {audFmt} · {(audFmt == "WAV" ? "PCM 16-bit Lossless" : $"{audioKbps} kbps")} (không mã hóa lại video)";
+            return;
+        }
+
         int targetRes = GetSelectedIntTag(CmbResolution, 0);
         int targetFps = GetSelectedIntTag(CmbFps, 0);
         int crf = GetSelectedIntTag(CmbQuality, 20);
-        int audioKbps = GetSelectedIntTag(CmbAudioBitrate, 192);
         string codec = GetSelectedTag(CmbCodec, "libx264");
 
         var (outW, outH) = ComputeOutputDimensions(targetRes);
@@ -183,6 +371,7 @@ public partial class ExportVideoWindow : Window
 
         ResultOptions = new ExportOptions
         {
+            ExportTargetMode = GetCurrentExportTargetMode(),
             OutputFileName = TxtFileName.Text.Trim(),
             OutputDirectory = TxtOutputDir.Text.Trim(),
             ContainerFormat = GetSelectedTag(CmbFormat, "mp4"),
@@ -198,7 +387,11 @@ public partial class ExportVideoWindow : Window
             BurnSubtitles = ChkBurnSub.IsChecked == true,
             ExportSrt = ChkExportSrt.IsChecked == true,
             ApplyBlurBox = ChkApplyBlur.IsChecked == true,
+            ApplyOverlays = ChkApplyBlur.IsChecked == true,
             ApplyCrop = ChkApplyCrop.IsChecked == true,
+            ApplyCanvasFill = ChkApplyCanvas.IsChecked == true,
+            ApplyColorGrade = ChkApplyColor.IsChecked == true,
+            ApplyCustomBgm = ChkApplyCustomBgm.IsChecked == true,
             OpenFolderAfterExport = ChkOpenFolder.IsChecked == true
         };
 

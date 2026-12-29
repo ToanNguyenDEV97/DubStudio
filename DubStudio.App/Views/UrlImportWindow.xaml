@@ -1,0 +1,96 @@
+<Window x:Class="DubStudio.App.Views.UrlImportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tải video từ Link — DubStudio"
+        Width="580" Height="390"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="#121216"
+        Foreground="#F4F4F5">
+    <Grid Margin="18,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="🔗 Tải video trực tiếp từ Link URL / Văn bản chia sẻ" FontSize="15" FontWeight="Bold" Foreground="#F4F4F5"/>
+            <TextBlock Text="Hỗ trợ YouTube, TikTok, Douyin, Bilibili, Facebook, X... (dán nguyên câu chia sẻ trên điện thoại sẽ tự lọc đúng Link)"
+                       FontSize="11.2" Foreground="#8E8E9B" Margin="0,3,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="1">
+            <TextBlock Text="Đường dẫn Video hoặc Văn bản chia sẻ:" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" Margin="0,0,0,5"/>
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="TxtVideoUrl"
+                         Grid.Column="0"
+                         Padding="9,6"
+                         FontSize="12"
+                         VerticalContentAlignment="Center"
+                         TextChanged="TxtVideoUrl_TextChanged"/>
+                <Button Grid.Column="2" Content="📋 Dán" Padding="12,6" Click="BtnPasteClipboard_Click"/>
+            </Grid>
+
+            <TextBlock x:Name="TxtExtractedUrlHint"
+                       Text="Mẹo: Sao chép liên kết trên TikTok / Douyin rồi bấm Ctrl+V hoặc nút Dán."
+                       FontSize="10.6"
+                       Foreground="#8E8E9B"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="2,0,0,11"/>
+
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="148"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Chất lượng tối đa:" FontSize="12" Foreground="#C4C4CC" VerticalAlignment="Center"/>
+                <ComboBox x:Name="CmbMaxQuality" Grid.Column="1">
+                    <ComboBoxItem Tag="1080" Content="Full HD 1080p (Khuyên dùng — nét &amp; nhanh)" IsSelected="True"/>
+                    <ComboBoxItem Tag="720" Content="HD 720p (Nhẹ dung lượng)"/>
+                    <ComboBoxItem Tag="best" Content="Chất lượng gốc tối đa (2K / 4K nếu có)"/>
+                </ComboBox>
+            </Grid>
+
+            <Grid Margin="0,0,0,11">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="148"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Mượn Cookie trình duyệt:" FontSize="12" Foreground="#C4C4CC" VerticalAlignment="Center"/>
+                <ComboBox x:Name="CmbCookieBrowser" Grid.Column="1">
+                    <ComboBoxItem Tag="none" Content="Không dùng (YouTube, TikTok công khai)" IsSelected="True"/>
+                    <ComboBoxItem Tag="firefox" Content="Mozilla Firefox (Khuyên dùng cho Douyin / Bilibili — không khóa Cookie)"/>
+                    <ComboBoxItem Tag="edge" Content="Microsoft Edge (Douyin / Bilibili 1080p / Facebook)"/>
+                    <ComboBoxItem Tag="chrome" Content="Google Chrome (Douyin / Facebook / Video giới hạn tuổi)"/>
+                    <ComboBoxItem Tag="brave" Content="Brave Browser"/>
+                </ComboBox>
+            </Grid>
+
+            <CheckBox x:Name="ChkFetchSourceSub"
+                      Content="Tự tải kèm phụ đề gốc từ nguồn (nếu có) để bỏ qua bước Whisper"
+                      IsChecked="True"
+                      FontSize="11.8"/>
+        </StackPanel>
+
+        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+            <Button x:Name="BtnUpdateYtDlp"
+                    DockPanel.Dock="Left"
+                    Content="↻ Cập nhật nhân tải"
+                    Padding="10,6"
+                    FontSize="11.2"
+                    ToolTip="Cập nhật công cụ yt-dlp mới nhất khi TikTok / YouTube / Douyin đổi thuật toán"
+                    Click="BtnUpdateYtDlp_Click"/>
+
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                <Button Content="Hủy" Width="84" Height="33" Margin="0,0,8,0" Click="BtnCancel_Click"/>
+                <Button x:Name="BtnConfirmDownload" Content="⬇ Tải &amp; Nạp vào dự án" Width="172" Height="33" Style="{StaticResource GoldPillButton}" Click="BtnConfirm_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

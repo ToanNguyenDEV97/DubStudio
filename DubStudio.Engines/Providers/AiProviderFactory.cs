@@ -81,6 +81,10 @@ public static class AiProviderFactory
             tts,
             separator,
             effectiveConcurrency,
-            config.AutoExtendSlotForTts);
+            config.AutoExtendSlotForTts)
+        {
+            GlobalFilmGlossary = config.GlobalFilmGlossary ?? string.Empty,
+            GlobalPronunciationDictionary = config.GlobalPronunciationDictionary ?? string.Empty
+        };
     }
 }

@@ -6,9 +6,11 @@ public class AppConfig
     public bool EnableSpeakerDiarization { get; set; } = false;
     public double OcrFrameRate { get; set; } = 2.5;
     public bool EnableVocalSeparation { get; set; } = false;
+    public bool HasCompletedWelcomeSetup { get; set; } = false;
+    public string PreferredQuickTemplateId { get; set; } = string.Empty;
     // --- Cấu hình Dịch thuật (LLM) ---
     /// <summary>FreeWeb | Gemini | OpenAiCompatible</summary>
-    public string TranslatorProviderType { get; set; } = "Gemini";
+    public string TranslatorProviderType { get; set; } = "FreeWeb";
 
     /// <summary>Bật để gửi 5 khung hình video giúp AI nhận diện bối cảnh &amp; giới tính nhân vật.</summary>
     public bool SendKeyframesForContext { get; set; } = true;
@@ -72,11 +74,26 @@ public class AppConfig
     /// <summary>Thư mục xuất video mặc định (để trống = lưu trong thư mục workspace của từng dự án).</summary>
     public string CustomExportDirectory { get; set; } = string.Empty;
     public bool AutoExtendSlotForTts { get; set; } = true;
+
+    /// <summary>Trình duyệt mượn Cookie khi tải Link ("none" | "edge" | "chrome" | "brave" | "firefox").</summary>
+    public string UrlCookieBrowser { get; set; } = "none";
+    public string UrlMaxQualityTag { get; set; } = "1080";
+
+    // --- Từ điển toàn cục & Thư viện Giọng Yêu thích / Giọng Clone Kênh ---
+    public string GlobalFilmGlossary { get; set; } = string.Empty;
+    public string GlobalPronunciationDictionary { get; set; } = string.Empty;
+    public List<string> FavoriteVoiceIds { get; set; } = new();
+    public List<SavedClonedVoiceProfile> SavedClonedVoices { get; set; } = new();
     // =========================================================================
     // HỒ SƠ API ĐỘC LẬP THEO TỪNG HÃNG (MASTER-DETAIL)
     // =========================================================================
-    public string ActiveTranslatorProfileId { get; set; } = "gemini";
+    public string ActiveTranslatorProfileId { get; set; } = "freeweb";
     public List<AiProviderProfile> AiProviderProfiles { get; set; } = new();
+
+    [JsonIgnore]
+    public bool HasAnyConfiguredPaidKey =>
+        AiProviderProfiles != null &&
+        AiProviderProfiles.Any(p => p.RequiresKey && !string.IsNullOrWhiteSpace(p.ApiKeys));
 
     public void EnsureProviderProfilesInitialized()
     {
@@ -170,7 +187,7 @@ public class AppConfig
         if (string.Equals(TranslatorProviderType, "FreeWeb", StringComparison.OrdinalIgnoreCase))
             ActiveTranslatorProfileId = "freeweb";
         else if (string.Equals(TranslatorProviderType, "Gemini", StringComparison.OrdinalIgnoreCase))
-            ActiveTranslatorProfileId = "gemini";
+            ActiveTranslatorProfileId = !string.IsNullOrWhiteSpace(GeminiApiKey) ? "gemini" : "freeweb";
     }
 
     private static List<AiProviderProfile> CreateDefaultProfiles() => new()
@@ -303,4 +320,16 @@ public class AiProviderProfile
             .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(k => k.Trim())
             .FirstOrDefault() ?? string.Empty;
+}
+
+public class SavedClonedVoiceProfile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string DisplayName { get; set; } = "Giọng Clone Của Kênh";
+    /// <summary>"Male" | "Female"</summary>
+    public string Gender { get; set; } = "Male";
+    public string SampleAudioPath { get; set; } = string.Empty;
+    public string SampleTranscript { get; set; } = string.Empty;
+    /// <summary>"VieNeuSidecar" | "F5Tts" | "FishSpeech"</summary>
+    public string EngineProtocol { get; set; } = "VieNeuSidecar";
 }

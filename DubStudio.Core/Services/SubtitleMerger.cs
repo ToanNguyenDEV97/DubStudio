@@ -5,12 +5,13 @@ namespace DubStudio.Core.Services;
 public static class SubtitleMerger
 {
     private static readonly char[] SentenceEnders = { '.', '?', '!', '。', '？', '！', '…' };
+    private static readonly char[] ContinuationEnders = { ',', '，', '、', ';', '；', ':', '：', '-' };
 
     public static List<SegmentItem> MergeShortSegments(
         IReadOnlyList<SegmentItem> rawSegments,
-        double maxGapSeconds = 0.45,
-        double maxDurationSeconds = 7.5,
-        int maxCharacters = 110)
+        double maxGapSeconds = 0.55,
+        double maxDurationSeconds = 7.2,
+        int maxCharacters = 115)
     {
         if (rawSegments.Count <= 1)
             return rawSegments.ToList();
@@ -30,19 +31,37 @@ public static class SubtitleMerger
             }
 
             double gap = raw.Start - current.End;
-            double combinedDur = raw.End - current.Start;
+            double combinedDur = Math.Max(current.End, raw.End) - current.Start;
             string combinedText = JoinText(current.OriginalText, text);
 
-            bool sameSpeaker = string.Equals(current.Speaker, raw.Speaker, StringComparison.OrdinalIgnoreCase);
-            bool prevEnded = EndsSentence(current.OriginalText);
+            bool sameSpeaker = string.Equals(current.Speaker, raw.Speaker, StringComparison.OrdinalIgnoreCase) ||
+                               string.IsNullOrWhiteSpace(current.Speaker) ||
+                               string.IsNullOrWhiteSpace(raw.Speaker);
 
-            if (sameSpeaker
-                && !prevEnded
-                && gap >= -0.05 && gap <= maxGapSeconds
-                && combinedDur <= maxDurationSeconds
-                && combinedText.Length <= maxCharacters)
+            bool prevEnded = EndsSentence(current.OriginalText);
+            bool prevEndsWithComma = EndsWithContinuationPunctuation(current.OriginalText);
+            bool nextStartsLowercase = StartsWithLowercaseAsciiLetter(text);
+            bool explicitGrammaticalContinuation = !prevEnded && (prevEndsWithComma || nextStartsLowercase);
+
+            // Khi câu trước kết thúc bằng dấu phẩy hoặc câu sau bắt đầu bằng chữ thường (vế câu bị cắt đôi trên 2 khung OCR),
+            // cho phép khoảng nghỉ tới 0.90s (tương đương 2 khung chuyển tiếp OCR) và hàn gắn kể cả khi bộ tách người nói gán lệch nhãn trên nền nhạc
+            double allowedGap = explicitGrammaticalContinuation
+                ? Math.Max(maxGapSeconds, 0.90)
+                : maxGapSeconds;
+
+            bool speakerCompatible = sameSpeaker || (explicitGrammaticalContinuation && gap <= 0.80 && combinedDur <= 5.8);
+            bool withinCharLimit = IsPredominantlyCjk(combinedText)
+                ? combinedText.Length <= 38
+                : combinedText.Length <= maxCharacters;
+
+            if (speakerCompatible &&
+                !prevEnded &&
+                gap >= -0.08 &&
+                gap <= allowedGap &&
+                combinedDur <= maxDurationSeconds &&
+                withinCharLimit)
             {
-                current.End = Math.Max(current.End, raw.End);
+                current.End = Math.Round(Math.Max(current.End, raw.End), 3);
                 current.OriginalText = combinedText;
             }
             else
@@ -70,6 +89,7 @@ public static class SubtitleMerger
         TranslatedText = src.TranslatedText,
         VoiceId = src.VoiceId,
         Speaker = src.Speaker,
+        SpeakerGender = src.SpeakerGender,
         Status = src.Status
     };
 
@@ -80,13 +100,59 @@ public static class SubtitleMerger
         return SentenceEnders.Contains(last);
     }
 
+    private static bool EndsWithContinuationPunctuation(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        char last = text.TrimEnd()[^1];
+        return ContinuationEnders.Contains(last);
+    }
+
+    private static bool StartsWithLowercaseAsciiLetter(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        foreach (char c in text)
+        {
+            if (char.IsWhiteSpace(c) || c is '"' or '\'' or '(')
+                continue;
+            return c >= 'a' && c <= 'z';
+        }
+        return false;
+    }
+
+    private static bool IsCjkChar(char c) =>
+        (c >= '\u4E00' && c <= '\u9FFF') ||
+        (c >= '\u3040' && c <= '\u30FF') ||
+        (c >= '\uAC00' && c <= '\uD7AF');
+
+    private static bool IsPredominantlyCjk(string text)
+    {
+        int cjk = 0, latin = 0;
+        foreach (char c in text)
+        {
+            if (IsCjkChar(c)) cjk++;
+            else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) latin++;
+        }
+        return cjk > latin;
+    }
+
     private static string JoinText(string a, string b)
     {
         if (string.IsNullOrWhiteSpace(a)) return b;
         if (string.IsNullOrWhiteSpace(b)) return a;
+
+        a = a.Trim();
+        b = b.Trim();
         char lastA = a[^1];
         char firstB = b[0];
-        bool isCjk = (lastA >= '\u4E00' && lastA <= '\u9FFF') || (firstB >= '\u4E00' && firstB <= '\u9FFF');
-        return isCjk ? $"{a}{b}" : $"{a} {b}";
+        bool isCjk = IsCjkChar(lastA) || IsCjkChar(firstB);
+
+        if (isCjk)
+        {
+            // Thêm dấu phẩy ngăn vế tự nhiên cho tiếng Trung/Nhật khi cả 2 mệnh đề nối tiếp không có dấu câu
+            bool alreadyHasPunct = ContinuationEnders.Contains(lastA) || SentenceEnders.Contains(lastA);
+            return alreadyHasPunct ? $"{a}{b}" : $"{a}，{b}";
+        }
+
+        return $"{a} {b}";
     }
 }

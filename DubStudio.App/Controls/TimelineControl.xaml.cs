@@ -21,7 +21,10 @@ public partial class TimelineControl : UserControl
         TrimClipLeft,
         TrimClipRight,
         PanTimeline,
-        MoveVideoClip
+        MoveVideoClip,
+        MoveOverlay,
+        ResizeOverlayLeft,
+        ResizeOverlayRight
     }
 
     private const double EdgeHitWidth = 6.0;
@@ -36,13 +39,16 @@ public partial class TimelineControl : UserControl
 
     private int _selectedSegmentId = -1;
     private int _selectedVideoClipId = -1;
+    private int _selectedOverlayId = -1;
     private double _pixelsPerSecond = 48.0;
     private double _currentTime;
 
     private DragMode _dragMode = DragMode.None;
     private SegmentItem? _dragSegment;
     private VideoClipItem? _dragClip;
+    private VideoOverlayItem? _dragOverlay;
     private Border? _dragClipBlock;
+    private Border? _dragOverlayBlock;
     private Border? _dragSubBlock;
     private Border? _dragAudioBlock;
     private double _dragStartX;
@@ -60,6 +66,8 @@ public partial class TimelineControl : UserControl
 
     public bool IsSnapEnabled { get; set; } = true;
     public int SelectedVideoClipId => _selectedVideoClipId;
+    public int SelectedOverlayId => _selectedOverlayId;
+    public IReadOnlyList<BitmapImage> CachedFilmstripThumbs => _cachedThumbs;
 
     public event EventHandler<double>? SeekRequested;
     public event EventHandler<SegmentItem>? SegmentSelected;
@@ -68,6 +76,10 @@ public partial class TimelineControl : UserControl
     public event EventHandler<VideoClipItem?>? VideoClipSelected;
     public event EventHandler<VideoClipItem>? VideoClipChanged;
     public event EventHandler<(VideoClipItem Clip, string Action)>? VideoClipActionRequested;
+    public event EventHandler<VideoOverlayItem?>? OverlaySelected;
+    public event EventHandler<VideoOverlayItem>? OverlayTimingChanged;
+    public event EventHandler<(VideoOverlayItem? Overlay, string Action, double ClickTime)>? OverlayActionRequested;
+    public event EventHandler? UndoSnapshotRequested;
     public event EventHandler<bool>? SubtitleTrackToggled;
     public event EventHandler<bool>? BlurTrackToggled;
     public event EventHandler<bool>? OriginalAudioToggled;
@@ -112,19 +124,37 @@ public partial class TimelineControl : UserControl
     }
 
     private bool IsSubTrackLocked => BtnLockSub?.IsChecked == true;
+    private bool IsOverlayTrackLocked => BtnLockOverlay?.IsChecked == true;
 
-    public void LoadProject(ProjectData? project, int selectedSegmentId = -1, bool reloadMediaCache = false, int selectedClipId = -1)
+    public void LoadProject(ProjectData? project, int selectedSegmentId = -1, bool reloadMediaCache = false, int selectedClipId = -1, int selectedOverlayId = -2)
     {
         bool projectChanged = _project?.ProjectId != project?.ProjectId;
         _project = project;
         _project?.EnsureVideoClipsInitialized();
+        if (_project != null)
+        {
+            double dur = _project.VideoClips.Count > 0 ? _project.VideoClips.Max(c => c.TimelineEnd) : _project.VideoDuration;
+            _project.EnsureOverlaysInitialized(dur);
+            if (BtnEyeBlur != null)
+                BtnEyeBlur.IsChecked = _project.OverlaysTrackVisible;
+        }
 
         if (selectedSegmentId >= 0 || projectChanged || project == null)
             _selectedSegmentId = selectedSegmentId;
 
+        if (selectedOverlayId != -2)
+            _selectedOverlayId = selectedOverlayId;
+        else if (project == null || projectChanged || !_project!.Overlays.Any(o => o.Id == _selectedOverlayId))
+            _selectedOverlayId = -1;
+
         if (selectedClipId >= 0)
+        {
             _selectedVideoClipId = selectedClipId;
+            if (selectedOverlayId == -2) _selectedOverlayId = -1;
+        }
         else if (project == null)
+            _selectedVideoClipId = -1;
+        else if (_selectedOverlayId >= 0 || _selectedSegmentId >= 0)
             _selectedVideoClipId = -1;
         else if (projectChanged || !_project!.VideoClips.Any(c => c.Id == _selectedVideoClipId))
             _selectedVideoClipId = _project!.VideoClips.FirstOrDefault()?.Id ?? -1;
@@ -137,15 +167,37 @@ public partial class TimelineControl : UserControl
 
     public void HighlightSegment(int segmentId)
     {
-        if (_selectedSegmentId == segmentId) return;
+        if (_selectedSegmentId == segmentId && _selectedOverlayId == -1) return;
         _selectedSegmentId = segmentId;
+        if (segmentId >= 0)
+        {
+            _selectedVideoClipId = -1;
+            _selectedOverlayId = -1;
+        }
         RedrawTracksOnly();
     }
 
     public void SelectVideoClip(int clipId)
     {
-        if (_selectedVideoClipId == clipId) return;
+        if (_selectedVideoClipId == clipId && _selectedOverlayId == -1) return;
         _selectedVideoClipId = clipId;
+        if (clipId >= 0)
+        {
+            _selectedSegmentId = -1;
+            _selectedOverlayId = -1;
+        }
+        RedrawTracksOnly();
+    }
+
+    public void SelectOverlay(int overlayId)
+    {
+        if (_selectedOverlayId == overlayId) return;
+        _selectedOverlayId = overlayId;
+        if (overlayId >= 0)
+        {
+            _selectedSegmentId = -1;
+            _selectedVideoClipId = -1;
+        }
         RedrawTracksOnly();
     }
 
@@ -180,7 +232,8 @@ public partial class TimelineControl : UserControl
             if (_project == null) return 26.0;
             double clipEnd = _project.VideoClips.Count > 0 ? _project.VideoClips.Max(c => c.TimelineEnd) : _project.VideoDuration;
             double segEnd = _project.Segments.Count > 0 ? _project.Segments.Max(s => s.End) : 0;
-            return Math.Max(26.0, Math.Max(clipEnd, segEnd));
+            double ovEnd = _project.Overlays.Count > 0 ? _project.Overlays.Max(o => o.End) : 0;
+            return Math.Max(26.0, Math.Max(clipEnd, Math.Max(segEnd, ovEnd)));
         }
     }
 
@@ -267,36 +320,203 @@ public partial class TimelineControl : UserControl
         double totalTrackWidth = Math.Max(20, totalEditedDur * _pixelsPerSecond);
 
         // ---------------------------------------------------------------------
-        // TRACK 2: BỘ LỌC / LÀM MỜ XÓA SUB GỐC (CAM)
+        // TRACK 2: ĐA LỚP PHỦ THEO THỜI GIAN (MOSAIC BLUR / KHỐI CHE / ẢNH LOGO)
         // ---------------------------------------------------------------------
-        FilterTrackCanvas.ContextMenu = BuildFilterTrackContextMenu(_project.BlurEnabled);
+        _project.EnsureOverlaysInitialized(totalEditedDur);
+        bool trackVisible = _project.OverlaysTrackVisible;
+        var orderedOverlays = _project.Overlays
+            .OrderBy(o => o.Start)
+            .ThenByDescending(o => o.Duration)
+            .ToList();
 
-        if (_project.BlurEnabled)
+        // Phân làn thông minh khi có nhiều lớp phủ chồng thời gian lên nhau
+        var laneEnds = new List<double>();
+        var overlayLaneMap = new Dictionary<int, int>();
+        foreach (var ov in orderedOverlays)
         {
-            var blurBar = new Border
+            int assignedLane = -1;
+            for (int l = 0; l < laneEnds.Count; l++)
             {
-                Width = totalTrackWidth,
-                Height = 18,
-                Cursor = Cursors.Hand,
-                Background = new SolidColorBrush(Color.FromArgb(95, 234, 88, 12)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(249, 115, 22)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3),
-                Padding = new Thickness(6, 0, 6, 0),
-                ToolTip = "Chuột phải để tắt hoặc đặt lại khung làm mờ",
-                ContextMenu = BuildFilterTrackContextMenu(true),
-                Child = new TextBlock
+                if (laneEnds[l] <= ov.Start + 0.03)
                 {
-                    Text = "Mosaic / Làm mờ phụ đề gốc",
-                    FontSize = 10,
-                    Foreground = new SolidColorBrush(Color.FromRgb(255, 237, 213)),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    IsHitTestVisible = false
+                    assignedLane = l;
+                    laneEnds[l] = ov.End;
+                    break;
                 }
+            }
+            if (assignedLane < 0)
+            {
+                assignedLane = laneEnds.Count;
+                laneEnds.Add(ov.End);
+            }
+            overlayLaneMap[ov.Id] = assignedLane;
+        }
+
+        bool multiLane = laneEnds.Count >= 2;
+
+        foreach (var ov in orderedOverlays)
+        {
+            bool isOvSelected = ov.Id == _selectedOverlayId;
+            double ovLeft = Math.Max(0, ov.Start * _pixelsPerSecond);
+            double ovWidth = Math.Max(12, ov.Duration * _pixelsPerSecond);
+            int lane = overlayLaneMap.GetValueOrDefault(ov.Id, 0);
+
+            double blockHeight = multiLane ? 11.0 : 18.0;
+            double blockTop = multiLane ? (lane % 2 == 0 ? 2.0 : 13.5) : 4.0;
+
+            Color bgCol, borderCol, textCol;
+            string prefix;
+            string fallbackLabel;
+            switch (ov.Type)
+            {
+                case "Text":
+                    bgCol = Color.FromArgb(150, 6, 95, 70);
+                    borderCol = Color.FromRgb(52, 211, 153);
+                    textCol = Color.FromRgb(209, 250, 229);
+                    prefix = "𝐓 ";
+                    fallbackLabel = string.IsNullOrWhiteSpace(ov.TextContent)
+                        ? $"Tiêu đề #{ov.Id}"
+                        : ov.TextContent.Replace("\r", " ").Replace("\n", " ");
+                    break;
+                case "Image":
+                    bgCol = Color.FromArgb(140, 3, 105, 161);
+                    borderCol = Color.FromRgb(56, 189, 248);
+                    textCol = Color.FromRgb(224, 242, 254);
+                    prefix = "🖼 ";
+                    fallbackLabel = string.IsNullOrWhiteSpace(ov.ImagePath) ? $"Logo #{ov.Id}" : System.IO.Path.GetFileName(ov.ImagePath);
+                    break;
+                case "SolidBox":
+                    bgCol = Color.FromArgb(145, 109, 40, 217);
+                    borderCol = Color.FromRgb(167, 139, 250);
+                    textCol = Color.FromRgb(243, 232, 255);
+                    prefix = "■ ";
+                    fallbackLabel = $"Khối che #{ov.Id}";
+                    break;
+                default:
+                    bgCol = Color.FromArgb(135, 234, 88, 12);
+                    borderCol = Color.FromRgb(249, 115, 22);
+                    textCol = Color.FromRgb(255, 237, 213);
+                    prefix = "▓ ";
+                    fallbackLabel = $"Làm mờ #{ov.Id}";
+                    break;
+            }
+
+            string title = prefix + (string.IsNullOrWhiteSpace(ov.Label) ? fallbackLabel : ov.Label);
+            var ovGrid = new Grid();
+            ovGrid.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = multiLane ? 8.5 : 10,
+                FontWeight = isOvSelected ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = new SolidColorBrush(textCol),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 5, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsHitTestVisible = false
+            });
+
+            if (isOvSelected && !IsOverlayTrackLocked && ovWidth >= 22)
+            {
+                ovGrid.Children.Add(new Border
+                {
+                    Width = 3,
+                    Background = new SolidColorBrush(Color.FromRgb(229, 184, 75)),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    CornerRadius = new CornerRadius(2, 0, 0, 2),
+                    IsHitTestVisible = false
+                });
+                ovGrid.Children.Add(new Border
+                {
+                    Width = 3,
+                    Background = new SolidColorBrush(Color.FromRgb(229, 184, 75)),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    CornerRadius = new CornerRadius(0, 2, 2, 0),
+                    IsHitTestVisible = false
+                });
+            }
+
+            var ovBlock = new Border
+            {
+                Width = ovWidth,
+                Height = blockHeight,
+                Opacity = (!trackVisible || !ov.IsEnabled) ? 0.35 : 1.0,
+                Cursor = _isRazorMode ? Cursors.Cross : (IsOverlayTrackLocked ? Cursors.Arrow : Cursors.SizeAll),
+                Background = new SolidColorBrush(bgCol),
+                BorderBrush = new SolidColorBrush(isOvSelected ? Color.FromRgb(229, 184, 75) : borderCol),
+                BorderThickness = new Thickness(isOvSelected ? 1.8 : 1.0),
+                CornerRadius = new CornerRadius(3),
+                ToolTip = $"{title} ({ov.Start:0.00}s → {ov.End:0.00}s)\nKéo thân để dời thời điểm · Kéo 2 mép để co giãn · Chuột phải để tùy chọn",
+                ContextMenu = BuildOverlayItemContextMenu(ov),
+                Child = ovGrid
             };
-            Canvas.SetLeft(blurBar, 0);
-            Canvas.SetTop(blurBar, 4);
-            FilterTrackCanvas.Children.Add(blurBar);
+
+            // Ưu tiên block đang chọn và block thời lượng ngắn nổi lên trên để luôn bấm chọn được
+            int zPriority = isOvSelected ? 14 : (ov.Duration < totalEditedDur * 0.85 ? 8 : 3) + (lane % 3);
+            Panel.SetZIndex(ovBlock, zPriority);
+
+            ovBlock.MouseMove += (s, e) =>
+            {
+                if (_dragMode != DragMode.None) return;
+                if (_isRazorMode) { ovBlock.Cursor = Cursors.Cross; return; }
+                if (IsOverlayTrackLocked) { ovBlock.Cursor = Cursors.Arrow; return; }
+                double lx = e.GetPosition(ovBlock).X;
+                if (ovBlock.Width >= 20 && (lx <= EdgeHitWidth || lx >= ovBlock.Width - EdgeHitWidth))
+                    ovBlock.Cursor = Cursors.SizeWE;
+                else
+                    ovBlock.Cursor = Cursors.SizeAll;
+            };
+
+            ovBlock.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                double hostX = e.GetPosition(TracksHostGrid).X;
+                _selectedOverlayId = ov.Id;
+                _selectedSegmentId = -1;
+                _selectedVideoClipId = -1;
+                OverlaySelected?.Invoke(this, ov);
+
+                if (_isRazorMode)
+                {
+                    double cutSec = Math.Clamp(hostX / _pixelsPerSecond, 0, TotalDuration);
+                    SeekToSeconds(cutSec);
+                    OverlayActionRequested?.Invoke(this, (ov, "split_overlay", cutSec));
+                    return;
+                }
+
+                if (e.ClickCount == 2 || IsOverlayTrackLocked)
+                {
+                    RedrawTracksOnly();
+                    SeekToSeconds(ov.Start);
+                    return;
+                }
+
+                ovBlock.BorderBrush = new SolidColorBrush(Color.FromRgb(229, 184, 75));
+                ovBlock.BorderThickness = new Thickness(1.8);
+
+                double lx = e.GetPosition(ovBlock).X;
+                if (ovBlock.Width >= 20 && lx <= EdgeHitWidth)
+                    _dragMode = DragMode.ResizeOverlayLeft;
+                else if (ovBlock.Width >= 20 && lx >= ovBlock.Width - EdgeHitWidth)
+                    _dragMode = DragMode.ResizeOverlayRight;
+                else
+                    _dragMode = DragMode.MoveOverlay;
+
+                _dragOverlay = ov;
+                _dragOverlayBlock = ovBlock;
+                _dragStartX = hostX;
+                _dragOrigStart = ov.Start;
+                _dragOrigEnd = ov.End;
+                _dragNewStart = ov.Start;
+                _dragNewEnd = ov.End;
+                _dragMinStart = 0;
+                _dragMaxEnd = Math.Max(totalEditedDur, ov.End);
+                _hasDragged = false;
+                TracksHostGrid.CaptureMouse();
+            };
+
+            Canvas.SetLeft(ovBlock, ovLeft);
+            Canvas.SetTop(ovBlock, blockTop);
+            FilterTrackCanvas.Children.Add(ovBlock);
         }
 
         // ---------------------------------------------------------------------
@@ -528,6 +748,7 @@ public partial class TimelineControl : UserControl
 
                 _selectedVideoClipId = clip.Id;
                 _selectedSegmentId = -1;
+                _selectedOverlayId = -1;
                 VideoClipSelected?.Invoke(this, clip);
 
                 double localX = e.GetPosition(clipBorder).X;
@@ -626,18 +847,51 @@ public partial class TimelineControl : UserControl
             _subBlockMap[seg.Id] = subBlock;
 
             Border? audioBlock = null;
-            if (!string.IsNullOrWhiteSpace(seg.AudioFile) || seg.TtsDuration > 0)
+            bool hasValidAudio = !string.IsNullOrWhiteSpace(seg.AudioFile) &&
+                                 File.Exists(System.IO.Path.Combine(_project.WorkspaceDir, seg.AudioFile));
+            bool showMissingWarning = !hasValidAudio &&
+                                      !_project.IsAiSubtitlesOnly &&
+                                      !string.IsNullOrWhiteSpace(seg.TranslatedText);
+
+            if (hasValidAudio || showMissingWarning)
             {
-                bool isOverflow = seg.Status == "overflow";
-                double audioDur = seg.TtsDuration > 0 ? seg.TtsDuration : seg.SlotDuration;
+                bool isOverflow = hasValidAudio && seg.Status == "overflow";
+                bool isMicRec = hasValidAudio && string.Equals(seg.VoiceId, "mic_recorded", StringComparison.OrdinalIgnoreCase);
+                double audioDur = (hasValidAudio && seg.TtsDuration > 0) ? seg.TtsDuration : seg.SlotDuration;
                 double audioWidth = Math.Max(8, audioDur * _pixelsPerSecond);
+
+                string blockLabel = showMissingWarning
+                    ? $"⚠ #{seg.Id} Thiếu giọng"
+                    : isMicRec
+                        ? $"🎙 #{seg.Id} Mic ({audioDur:0.1}s)"
+                        : $"♪ #{seg.Id} ({seg.SpeedRatio:0.00}x)";
+
+                Color bgCol = showMissingWarning
+                    ? Color.FromArgb(110, 120, 53, 15)
+                    : isOverflow
+                        ? Color.FromRgb(127, 29, 29)
+                        : isMicRec
+                            ? Color.FromRgb(15, 118, 110)
+                            : Color.FromRgb(91, 33, 182);
+
+                Color borderCol = isSelected
+                    ? Color.FromRgb(229, 184, 75)
+                    : showMissingWarning
+                        ? Color.FromRgb(245, 158, 11)
+                        : isOverflow
+                            ? Color.FromRgb(239, 68, 68)
+                            : isMicRec
+                                ? Color.FromRgb(45, 212, 191)
+                                : Color.FromRgb(139, 92, 246);
 
                 var audioGrid = new Grid();
                 audioGrid.Children.Add(new TextBlock
                 {
-                    Text = $"♪ #{seg.Id} ({seg.SpeedRatio:0.00}x)",
+                    Text = blockLabel,
                     FontSize = 10,
-                    Foreground = Brushes.White,
+                    Foreground = showMissingWarning
+                        ? new SolidColorBrush(Color.FromRgb(253, 230, 138))
+                        : Brushes.White,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(5, 0, 5, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis,
@@ -664,21 +918,21 @@ public partial class TimelineControl : UserControl
                     });
                 }
 
+                string blockTip = showMissingWarning
+                    ? $"⚠ Câu #{seg.Id} chưa có tệp âm thanh thuyết minh\nNhấp đúp chuột để tạo giọng ngay cho câu này"
+                    : $"Thuyết minh #{seg.Id} • {seg.DurationDisplay}\nKéo thân để dời, kéo 2 mép để co giãn · Double-click để nghe thử";
+
                 audioBlock = new Border
                 {
                     Width = audioWidth,
                     Height = 22,
                     Cursor = IsSubTrackLocked ? Cursors.Arrow : Cursors.SizeAll,
                     Opacity = dubMuted ? 0.42 : 1.0,
-                    Background = new SolidColorBrush(isOverflow
-                        ? Color.FromRgb(127, 29, 29)
-                        : Color.FromRgb(91, 33, 182)),
-                    BorderBrush = new SolidColorBrush(isSelected
-                        ? Color.FromRgb(229, 184, 75)
-                        : isOverflow ? Color.FromRgb(239, 68, 68) : Color.FromRgb(139, 92, 246)),
+                    Background = new SolidColorBrush(bgCol),
+                    BorderBrush = new SolidColorBrush(borderCol),
                     BorderThickness = new Thickness(isSelected ? 1.6 : 1),
                     CornerRadius = new CornerRadius(3),
-                    ToolTip = $"Thuyết minh #{seg.Id} • {seg.DurationDisplay}\nKéo thân để dời, kéo 2 mép để co giãn · Double-click để nghe thử",
+                    ToolTip = blockTip,
                     ContextMenu = BuildSegmentContextMenu(seg),
                     Child = audioGrid
                 };
@@ -696,12 +950,13 @@ public partial class TimelineControl : UserControl
                     e.Handled = true;
                     _selectedSegmentId = seg.Id;
                     _selectedVideoClipId = -1;
+                    _selectedOverlayId = -1;
                     SegmentSelected?.Invoke(this, seg);
 
                     if (e.ClickCount == 2)
                     {
                         RedrawTracksOnly();
-                        SegmentActionRequested?.Invoke(this, (seg, "play"));
+                        SegmentActionRequested?.Invoke(this, (seg, showMissingWarning ? "regen" : "play"));
                         return;
                     }
                     if (IsSubTrackLocked)
@@ -749,6 +1004,7 @@ public partial class TimelineControl : UserControl
                 e.Handled = true;
                 _selectedSegmentId = seg.Id;
                 _selectedVideoClipId = -1;
+                _selectedOverlayId = -1;
                 SegmentSelected?.Invoke(this, seg);
 
                 if (e.ClickCount == 2 || IsSubTrackLocked)
@@ -864,7 +1120,7 @@ public partial class TimelineControl : UserControl
     public event EventHandler<double>? RazorSplitAtRequested;
     public event EventHandler<(VideoClipItem Clip, int NewIndex)>? VideoClipReordered;
 
-    private ContextMenu BuildFilterTrackContextMenu(bool blurEnabled)
+    private ContextMenu BuildOverlayItemContextMenu(VideoOverlayItem ov)
     {
         var menu = new ContextMenu
         {
@@ -874,26 +1130,73 @@ public partial class TimelineControl : UserControl
             Padding = new Thickness(3)
         };
 
-        var toggleItem = new MenuItem
+        void AddAction(string header, string action)
         {
-            Header = blurEnabled ? "👁  Tắt khung làm mờ (Mosaic)" : "➕  Bật làm mờ xóa sub gốc (Mosaic)",
-            Foreground = Brushes.White
-        };
-        toggleItem.Click += (_, _) =>
-        {
-            if (BtnEyeBlur != null) BtnEyeBlur.IsChecked = !blurEnabled;
-            BlurTrackToggled?.Invoke(this, !blurEnabled);
-        };
-        menu.Items.Add(toggleItem);
-
-        if (blurEnabled)
-        {
-            var resetItem = new MenuItem { Header = "🎯  Đặt lại khung làm mờ mặc định", Foreground = Brushes.White };
-            resetItem.Click += (_, _) => SegmentActionRequested?.Invoke(this, (null, "reset_blur"));
-            menu.Items.Add(resetItem);
+            var item = new MenuItem { Header = header, Foreground = Brushes.White };
+            item.Click += (_, _) => OverlayActionRequested?.Invoke(this, (ov, action, _currentTime));
+            menu.Items.Add(item);
         }
 
+        AddAction("↔  Kéo dài phủ toàn bộ thời lượng video", "full_duration");
+        AddAction("✂  Tách lớp phủ này tại Playhead", "split_overlay");
+        AddAction("❐  Nhân đôi lớp phủ này", "duplicate_overlay");
+        AddAction(ov.IsEnabled ? "👁  Tạm ẩn lớp phủ này" : "👁  Bật lại lớp phủ này", "toggle_overlay");
+        menu.Items.Add(new Separator());
+        AddAction("🗑  Xóa lớp phủ này", "delete_overlay");
         return menu;
+    }
+
+    private void FilterTrackCanvas_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_project == null || e.OriginalSource != FilterTrackCanvas) return;
+
+        double clickSec = Math.Clamp(e.GetPosition(TracksHostGrid).X / _pixelsPerSecond, 0, TotalDuration);
+        SeekToSeconds(clickSec);
+
+        var menu = new ContextMenu
+        {
+            Background = new SolidColorBrush(Color.FromRgb(27, 27, 34)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(52, 52, 64)),
+            Foreground = Brushes.White,
+            Padding = new Thickness(3)
+        };
+
+        void AddCreateItem(string header, string action, Color fg)
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                Foreground = new SolidColorBrush(fg)
+            };
+            item.Click += (_, _) => OverlayActionRequested?.Invoke(this, (null, action, clickSec));
+            menu.Items.Add(item);
+        }
+
+        string tc = TimeSpan.FromSeconds(clickSec).ToString(@"mm\:ss\.f");
+        AddCreateItem($"𝐓  Chèn chữ Tiêu đề / Tên kênh tại {tc}", "add_text", Color.FromRgb(110, 231, 183));
+        AddCreateItem($"▓  Thêm khung làm mờ (Mosaic) tại {tc}", "add_blur", Color.FromRgb(253, 186, 116));
+        AddCreateItem($"■  Thêm khối màu che chữ tại {tc}", "add_box", Color.FromRgb(216, 180, 254));
+        AddCreateItem($"🖼  Chèn ảnh / Logo (.png) tại {tc}", "add_image", Color.FromRgb(125, 211, 252));
+
+        if (_project.Overlays.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var toggleTrack = new MenuItem
+            {
+                Header = _project.OverlaysTrackVisible ? "👁  Tạm ẩn toàn bộ Track Lớp phủ" : "👁  Hiện lại toàn bộ Track Lớp phủ",
+                Foreground = Brushes.White
+            };
+            toggleTrack.Click += (_, _) =>
+            {
+                bool next = !_project.OverlaysTrackVisible;
+                if (BtnEyeBlur != null) BtnEyeBlur.IsChecked = next;
+                BlurTrackToggled?.Invoke(this, next);
+            };
+            menu.Items.Add(toggleTrack);
+        }
+
+        menu.IsOpen = true;
+        e.Handled = true;
     }
 
     private ContextMenu BuildSegmentContextMenu(SegmentItem seg)
@@ -1007,6 +1310,18 @@ public partial class TimelineControl : UserControl
             {
                 TryCandidate(c.TimelineStart);
                 TryCandidate(c.TimelineEnd);
+            }
+            foreach (var s in _project.Segments)
+            {
+                if (_dragSegment != null && s.Id == _dragSegment.Id) continue;
+                TryCandidate(s.Start);
+                TryCandidate(s.End);
+            }
+            foreach (var o in _project.Overlays)
+            {
+                if (_dragOverlay != null && o.Id == _dragOverlay.Id) continue;
+                TryCandidate(o.Start);
+                TryCandidate(o.End);
             }
         }
 
@@ -1204,12 +1519,70 @@ public partial class TimelineControl : UserControl
             return;
         }
 
+        // Kéo dời & co giãn Lớp phủ trên Track 2
+        if (_dragMode is DragMode.MoveOverlay or DragMode.ResizeOverlayLeft or DragMode.ResizeOverlayRight &&
+            _dragOverlay != null && _dragOverlayBlock != null && e.LeftButton == MouseButtonState.Pressed)
+        {
+            double dx = hostPos.X - _dragStartX;
+            if (!_hasDragged && Math.Abs(dx) < 3.0) return;
+            if (!_hasDragged)
+            {
+                _hasDragged = true;
+                UndoSnapshotRequested?.Invoke(this, EventArgs.Empty);
+            }
+
+            double dt = dx / _pixelsPerSecond;
+            double dur = Math.Max(MinSegmentDuration, _dragOrigEnd - _dragOrigStart);
+            double? snapLine = null;
+
+            if (_dragMode == DragMode.MoveOverlay)
+            {
+                double maxStart = Math.Max(0, _dragMaxEnd - dur);
+                double rawStart = Math.Clamp(_dragOrigStart + dt, 0, Math.Max(maxStart, _dragOrigStart + dt));
+                double snappedStart = ApplySnap(rawStart, out snapLine);
+                if (!snapLine.HasValue)
+                {
+                    double snappedEnd = ApplySnap(rawStart + dur, out snapLine);
+                    if (snapLine.HasValue) snappedStart = snappedEnd - dur;
+                }
+                _dragNewStart = Math.Max(0, snappedStart);
+                _dragNewEnd = _dragNewStart + dur;
+            }
+            else if (_dragMode == DragMode.ResizeOverlayLeft)
+            {
+                double maxLeft = Math.Max(0, _dragOrigEnd - MinSegmentDuration);
+                double rawStart = Math.Clamp(_dragOrigStart + dt, 0, maxLeft);
+                _dragNewStart = Math.Clamp(ApplySnap(rawStart, out snapLine), 0, maxLeft);
+                _dragNewEnd = _dragOrigEnd;
+            }
+            else if (_dragMode == DragMode.ResizeOverlayRight)
+            {
+                double minRight = _dragOrigStart + MinSegmentDuration;
+                double rawEnd = Math.Max(minRight, _dragOrigEnd + dt);
+                _dragNewStart = _dragOrigStart;
+                _dragNewEnd = Math.Max(minRight, ApplySnap(rawEnd, out snapLine));
+            }
+
+            double newLeftPx = _dragNewStart * _pixelsPerSecond;
+            double newWidthPx = Math.Max(12, (_dragNewEnd - _dragNewStart) * _pixelsPerSecond);
+            _dragOverlayBlock.Width = newWidthPx;
+            Canvas.SetLeft(_dragOverlayBlock, newLeftPx);
+
+            ShowSnapGuide(snapLine);
+            ShowDragHint(_dragNewStart, _dragNewEnd, newLeftPx);
+            return;
+        }
+
         // Kéo dời & co giãn Phụ đề (Track 1) / Âm thanh (Track 4)
         if (_dragSegment != null && e.LeftButton == MouseButtonState.Pressed)
         {
             double dx = hostPos.X - _dragStartX;
             if (!_hasDragged && Math.Abs(dx) < 3.0) return;
-            _hasDragged = true;
+            if (!_hasDragged)
+            {
+                _hasDragged = true;
+                UndoSnapshotRequested?.Invoke(this, EventArgs.Empty);
+            }
 
             double dt = dx / _pixelsPerSecond;
             double dur = Math.Max(MinSegmentDuration, _dragOrigEnd - _dragOrigStart);
@@ -1272,18 +1645,37 @@ public partial class TimelineControl : UserControl
         var finishedMode = _dragMode;
         var seg = _dragSegment;
         var clip = _dragClip;
+        var ov = _dragOverlay;
         bool dragged = _hasDragged;
 
         _dragMode = DragMode.None;
         _dragSegment = null;
         _dragClip = null;
+        _dragOverlay = null;
         _dragClipBlock = null;
+        _dragOverlayBlock = null;
         _dragSubBlock = null;
         _dragAudioBlock = null;
         _hasDragged = false;
         DragHintBorder.Visibility = Visibility.Collapsed;
         SnapGuideLine.Visibility = Visibility.Collapsed;
         TracksHostGrid.ReleaseMouseCapture();
+
+        if (finishedMode is DragMode.MoveOverlay or DragMode.ResizeOverlayLeft or DragMode.ResizeOverlayRight && ov != null)
+        {
+            if (dragged)
+            {
+                ov.Start = Math.Round(_dragNewStart, 3);
+                ov.End = Math.Round(Math.Max(ov.Start + MinSegmentDuration, _dragNewEnd), 3);
+                RedrawAll();
+                OverlayTimingChanged?.Invoke(this, ov);
+            }
+            else
+            {
+                RedrawTracksOnly();
+            }
+            return;
+        }
 
         if (finishedMode == DragMode.MoveVideoClip && clip != null && _project != null)
         {
@@ -1340,6 +1732,8 @@ public partial class TimelineControl : UserControl
         SubtitleTrackToggled?.Invoke(this, BtnEyeSub.IsChecked == true);
 
     private void BtnLockSub_Click(object sender, RoutedEventArgs e) => RedrawTracksOnly();
+
+    private void BtnLockOverlay_Click(object sender, RoutedEventArgs e) => RedrawTracksOnly();
 
     private void BtnEyeBlur_Click(object sender, RoutedEventArgs e) =>
         BlurTrackToggled?.Invoke(this, BtnEyeBlur.IsChecked == true);

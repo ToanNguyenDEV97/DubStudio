@@ -1,5 +1,6 @@
 using System.Text;
 using DubStudio.Core.Models;
+using DubStudio.Core.Services;
 using SherpaOnnx;
 
 namespace DubStudio.Engines.Providers;
@@ -14,7 +15,7 @@ public static class SherpaSpeakerDiarizer
         IList<SegmentItem> segments,
         string modelsDir,
         int expectedSpeakers = -1,
-        float clusterThreshold = 0.52f,
+        float clusterThreshold = 0.64f,
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
@@ -40,8 +41,8 @@ public static class SherpaSpeakerDiarizer
             config.Embedding.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
             config.Clustering.NumClusters = expectedSpeakers > 0 ? expectedSpeakers : -1;
             config.Clustering.Threshold = Math.Clamp(clusterThreshold, 0.35f, 0.85f);
-            config.MinDurationOn = 0.2f;
-            config.MinDurationOff = 0.4f;
+            config.MinDurationOn = 0.30f;
+            config.MinDurationOff = 0.48f;
 
             using var diarizer = new OfflineSpeakerDiarization(config);
             var turns = diarizer.Process(samples);
@@ -87,8 +88,15 @@ public static class SherpaSpeakerDiarizer
                 seg.Speaker = $"SPEAKER_{chosenSpeaker:D2}";
             }
 
-            progress?.Report($"Đã phân biệt được {distinctSpeakers.Count} nhân vật trong video.");
-            return distinctSpeakers.Count;
+            int rawRoleCount = distinctSpeakers.Count;
+            int consolidatedCount = expectedSpeakers > 0
+                ? rawRoleCount
+                : SpeakerVoiceAssigner.ConsolidateOverFragmentedSpeakers(segments, maxDistinctRoles: 5);
+
+            progress?.Report(consolidatedCount < rawRoleCount
+                ? $"Đã phân biệt & gom ổn định {consolidatedCount} tuyến nhân vật chính (từ {rawRoleCount} cụm âm thô)."
+                : $"Đã phân biệt được {consolidatedCount} nhân vật trong video.");
+            return consolidatedCount;
         }, ct);
     }
 

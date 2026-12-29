@@ -34,20 +34,36 @@ public interface IContextTranslator
         string contextNote,
         IProgress<string>? progress = null,
         CancellationToken ct = default,
-        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null);
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null,
+        string targetLang = "vi");
 
     Task<string> AnalyzeContextFromKeyframesAsync(
         IReadOnlyList<string> keyframePaths,
         string userContextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string targetLang = "vi")
         => Task.FromResult(string.Empty);
+
+    /// <summary>
+    /// Phân tích toàn bộ kịch bản văn bản (kết hợp khung hình nếu bật) để lập Hồ sơ cốt truyện, thể loại, tên riêng &amp; quy tắc xưng hô.
+    /// Hoạt động hiệu quả cả với các model thuần văn bản (DeepSeek, Groq Qwen, OpenRouter, Ollama, Gemini tắt gửi ảnh).
+    /// </summary>
+    Task<string> AnalyzeStoryBibleAsync(
+        IReadOnlyList<SegmentItem> allSegments,
+        IReadOnlyList<string> keyframePaths,
+        string userContextNote,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        string targetLang = "vi")
+        => AnalyzeContextFromKeyframesAsync(keyframePaths, userContextNote, progress, ct, targetLang);
 
     Task<Dictionary<int, string>> ShortenOverflowSegmentsAsync(
         IReadOnlyList<SegmentItem> overflowSegments,
         string contextNote,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string targetLang = "vi")
         => Task.FromResult(new Dictionary<int, string>());
 }
 
@@ -63,6 +79,14 @@ public interface ITtsProvider
         string voiceId,
         string outputAudioPath,
         CancellationToken ct = default);
+
+    Task SynthesizeToFileAsync(
+        string text,
+        string voiceId,
+        string outputAudioPath,
+        double speedMultiplier,
+        CancellationToken ct = default)
+        => SynthesizeToFileAsync(text, voiceId, outputAudioPath, ct);
 }
 
 /// <summary>

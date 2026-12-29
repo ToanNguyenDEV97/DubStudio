@@ -3,9 +3,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
+using DubStudio.Engines.Media;
 using DubStudio.Engines.Pipelines;
+using DubStudio.Engines.Providers;
 using Microsoft.Win32;
 
 namespace DubStudio.App.Views;
@@ -26,6 +30,7 @@ public partial class BatchQueueWindow : Window
     private CancellationTokenSource? _runCts;
     private bool _isRunning;
     private string? _lastLogFilePath;
+    private bool _urlFetchSourceSub = true;
 
     public BatchQueueWindow(
         AppConfig config,
@@ -52,12 +57,80 @@ public partial class BatchQueueWindow : Window
 
         TxtExportDir.Text = defaultExportDir;
         ChkShareFilmProfile.IsChecked = _baseOptions.ShareFilmProfileAcrossBatch;
+        bool hasVisualTpl = _baseOptions.HasAnyVisualTemplate;
+        ChkApplyVisualTemplate.IsChecked = hasVisualTpl && _baseOptions.ApplyVisualTemplate;
+        ChkApplyVisualTemplate.IsEnabled = hasVisualTpl;
+        if (!hasVisualTpl)
+            ChkApplyVisualTemplate.ToolTip = "Mở và thiết lập Crop / Nền mờ 9:16 / Logo / Tiêu đề / Bộ lọc màu trên 1 video mẫu trước khi bật tùy chọn này.";
         ChkBurnSubtitles.IsChecked = _baseOptions.BurnSubtitles;
         ChkAutoShorten.IsChecked = _baseOptions.AutoShortenOverflow;
         ChkContinueOnError.IsChecked = _baseOptions.ContinueOnError;
 
         Closing += BatchQueueWindow_Closing;
+        PreviewKeyDown += BatchQueueWindow_PreviewKeyDown;
         UpdateQueueSummary();
+    }
+
+    public void EnqueuePaths(IEnumerable<string> paths) => AddPathsToQueue(paths);
+
+    public void EnqueueUrls(IEnumerable<ExtractedUrlEntry> entries)
+    {
+        int added = 0;
+        var existingUrls = new HashSet<string>(
+            _jobs.Where(j => !string.IsNullOrWhiteSpace(j.SourceUrl)).Select(j => j.SourceUrl!),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in entries)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Url)) continue;
+            if (existingUrls.Add(entry.Url))
+            {
+                _jobs.Add(new BatchJobItem
+                {
+                    SourceUrl = entry.Url,
+                    DisplayTitle = entry.Title,
+                    ProgressText = "Chờ tự động tải từ Link & xử lý..."
+                });
+                added++;
+            }
+        }
+
+        if (added > 0)
+            TxtOverallStatus.Text = $"Đã thêm {added} đường dẫn video vào hàng đợi Batch.";
+        UpdateQueueSummary();
+    }
+
+    private void BatchQueueWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isRunning) return;
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
+            e.Key == Key.V &&
+            Keyboard.FocusedElement is not TextBoxBase)
+        {
+            try
+            {
+                if (Clipboard.ContainsFileDropList())
+                {
+                    var dropList = Clipboard.GetFileDropList().Cast<string>().ToArray();
+                    if (dropList.Length > 0)
+                    {
+                        AddPathsToQueue(dropList);
+                        e.Handled = true;
+                        return;
+                    }
+                }
+                if (Clipboard.ContainsText())
+                {
+                    var clip = Clipboard.GetText();
+                    if (YtDlpVideoDownloader.ExtractUrlsFromText(clip).Count > 0)
+                    {
+                        OpenBulkUrlDialog(clip);
+                        e.Handled = true;
+                    }
+                }
+            }
+            catch { }
+        }
     }
 
     private void BatchQueueWindow_Closing(object? sender, CancelEventArgs e)
@@ -94,11 +167,13 @@ public partial class BatchQueueWindow : Window
         BtnStopBatch.IsEnabled = running;
         BtnAddVideos.IsEnabled = !running;
         BtnAddFolder.IsEnabled = !running;
+        if (BtnAddUrls != null) BtnAddUrls.IsEnabled = !running;
         BtnRemoveSelected.IsEnabled = !running;
         BtnClearAll.IsEnabled = !running;
         BtnRetryFailed.IsEnabled = !running;
         BtnBrowseExport.IsEnabled = !running;
         ChkShareFilmProfile.IsEnabled = !running;
+        ChkApplyVisualTemplate.IsEnabled = !running && _baseOptions.HasAnyVisualTemplate;
         ChkBurnSubtitles.IsEnabled = !running;
         ChkAutoShorten.IsEnabled = !running;
         ChkContinueOnError.IsEnabled = !running;
@@ -143,17 +218,49 @@ public partial class BatchQueueWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !_isRunning && e.Data.GetDataPresent(DataFormats.FileDrop)
-            ? DragDropEffects.Copy
-            : DragDropEffects.None;
+        bool canAccept = !_isRunning &&
+                         (e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                          e.Data.GetDataPresent(DataFormats.UnicodeText) ||
+                          e.Data.GetDataPresent(DataFormats.Text));
+        e.Effects = canAccept ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
-        if (_isRunning || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped)
+        if (_isRunning) return;
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] dropped)
+        {
             AddPathsToQueue(dropped);
+            return;
+        }
+
+        string? droppedText = e.Data.GetData(DataFormats.UnicodeText) as string
+                           ?? e.Data.GetData(DataFormats.Text) as string;
+        if (!string.IsNullOrWhiteSpace(droppedText))
+        {
+            var urls = YtDlpVideoDownloader.ExtractUrlsFromText(droppedText);
+            if (urls.Count > 0)
+                EnqueueUrls(urls.Select(u => new ExtractedUrlEntry(u)));
+        }
+    }
+
+    private void BtnAddUrls_Click(object sender, RoutedEventArgs e) =>
+        OpenBulkUrlDialog(initialText: null);
+
+    private void OpenBulkUrlDialog(string? initialText)
+    {
+        var dlg = new BatchUrlImportWindow(_config, _workspaceService.AppDataRoot, initialText)
+        {
+            Owner = this
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            _urlFetchSourceSub = dlg.FetchSourceSubtitle;
+            _workspaceService.SaveConfig(_config);
+            EnqueueUrls(dlg.ResultEntries);
+        }
     }
 
     private void BtnAddVideos_Click(object sender, RoutedEventArgs e)
@@ -267,6 +374,8 @@ public partial class BatchQueueWindow : Window
         var runOptions = new BatchRunOptions
         {
             SourceLang = _baseOptions.SourceLang,
+            TargetLang = _baseOptions.TargetLang,
+            WorkMode = _baseOptions.WorkMode,
             DefaultVoice = _baseOptions.DefaultVoice,
             ContextNote = _baseOptions.ContextNote,
             InitialFilmProfile = _baseOptions.InitialFilmProfile,
@@ -282,7 +391,20 @@ public partial class BatchQueueWindow : Window
             ContinueOnError = ChkContinueOnError.IsChecked == true,
             EnableSpeakerDiarization = _baseOptions.EnableSpeakerDiarization,
             MergeShortSentences = _baseOptions.MergeShortSentences,
-            MultiVoiceMode = _baseOptions.MultiVoiceMode
+            MultiVoiceMode = _baseOptions.MultiVoiceMode,
+            FfmpegPath = FfmpegService.ResolveExecutablePath(_config.FfmpegPath, "ffmpeg"),
+            UrlMaxQualityTag = _config.UrlMaxQualityTag,
+            UrlCookieBrowser = _config.UrlCookieBrowser,
+            UrlFetchSourceSubtitle = _urlFetchSourceSub,
+            ApplyVisualTemplate = ChkApplyVisualTemplate.IsChecked == true && _baseOptions.HasAnyVisualTemplate,
+            TemplateCrop = _baseOptions.TemplateCrop,
+            TemplateCanvas = _baseOptions.TemplateCanvas,
+            TemplateColorGrade = _baseOptions.TemplateColorGrade,
+            TemplateOverlays = _baseOptions.TemplateOverlays,
+            TemplateReferenceDuration = _baseOptions.TemplateReferenceDuration,
+            TemplateCustomBgmFullPath = _baseOptions.TemplateCustomBgmFullPath,
+            TemplateCustomBgmVolume = _baseOptions.TemplateCustomBgmVolume,
+            TemplateCustomBgmAutoDuck = _baseOptions.TemplateCustomBgmAutoDuck
         };
 
         SetRunningUi(true);

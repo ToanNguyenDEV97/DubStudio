@@ -13,6 +13,10 @@ public enum BatchJobStatus
 
 public class BatchJobItem : ObservableObject
 {
+    private string _sourceVideoPath = string.Empty;
+    private string? _sourceUrl;
+    private string? _displayTitle;
+    private string? _downloadedSubtitlePath;
     private BatchJobStatus _status = BatchJobStatus.Pending;
     private string _progressText = "Đang chờ trong hàng đợi";
     private double _progressPercent;
@@ -22,9 +26,77 @@ public class BatchJobItem : ObservableObject
     private string? _errorMessage;
     private string _elapsedDisplay = "—";
 
-    public string SourceVideoPath { get; init; } = string.Empty;
-    public string FileName => Path.GetFileName(SourceVideoPath);
-    public string FolderPath => Path.GetDirectoryName(SourceVideoPath) ?? string.Empty;
+    public string SourceVideoPath
+    {
+        get => _sourceVideoPath;
+        set
+        {
+            if (SetProperty(ref _sourceVideoPath, value))
+            {
+                OnPropertyChanged(nameof(FileName));
+                OnPropertyChanged(nameof(FolderPath));
+                OnPropertyChanged(nameof(IsUrlPendingDownload));
+            }
+        }
+    }
+
+    public string? SourceUrl
+    {
+        get => _sourceUrl;
+        set
+        {
+            if (SetProperty(ref _sourceUrl, value))
+            {
+                OnPropertyChanged(nameof(FileName));
+                OnPropertyChanged(nameof(FolderPath));
+                OnPropertyChanged(nameof(IsUrlPendingDownload));
+            }
+        }
+    }
+
+    public string? DisplayTitle
+    {
+        get => _displayTitle;
+        set
+        {
+            if (SetProperty(ref _displayTitle, value))
+                OnPropertyChanged(nameof(FileName));
+        }
+    }
+
+    public string? DownloadedSubtitlePath
+    {
+        get => _downloadedSubtitlePath;
+        set => SetProperty(ref _downloadedSubtitlePath, value);
+    }
+
+    public bool IsUrlPendingDownload =>
+        !string.IsNullOrWhiteSpace(SourceUrl) &&
+        (string.IsNullOrWhiteSpace(SourceVideoPath) || !File.Exists(SourceVideoPath));
+
+    public string FileName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(SourceVideoPath))
+                return Path.GetFileName(SourceVideoPath);
+            if (!string.IsNullOrWhiteSpace(DisplayTitle))
+                return $"🔗 {DisplayTitle}";
+            if (!string.IsNullOrWhiteSpace(SourceUrl))
+                return $"🔗 {SourceUrl}";
+            return "Video hàng đợi";
+        }
+    }
+
+    public string FolderPath
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(SourceVideoPath))
+                return Path.GetDirectoryName(SourceVideoPath) ?? SourceUrl ?? string.Empty;
+            return SourceUrl ?? string.Empty;
+        }
+    }
 
     public BatchJobStatus Status
     {
@@ -107,6 +179,9 @@ public class BatchJobItem : ObservableObject
 public class BatchRunOptions
 {
     public string? SourceLang { get; set; }
+    public string TargetLang { get; set; } = "vi";
+    /// <summary>"Dubbing" | "AiSubtitles"</summary>
+    public string WorkMode { get; set; } = "Dubbing";
     public string DefaultVoice { get; set; } = "vi-VN-NamMinhNeural";
     public string ContextNote { get; set; } = string.Empty;
     public string InitialFilmProfile { get; set; } = string.Empty;
@@ -126,6 +201,30 @@ public class BatchRunOptions
     public bool EnableSpeakerDiarization { get; set; }
     public bool MergeShortSentences { get; set; } = true;
     public bool MultiVoiceMode { get; set; }
+
+    // Tùy chọn tải Link URL tự động trong Batch Mode
+    public string FfmpegPath { get; set; } = "ffmpeg";
+    public string UrlMaxQualityTag { get; set; } = "1080";
+    public string UrlCookieBrowser { get; set; } = "none";
+    public bool UrlFetchSourceSubtitle { get; set; } = true;
+
+    // Template dựng hình NLE đồng bộ từ dự án hiện tại sang toàn bộ các tập trong Batch Mode
+    public bool ApplyVisualTemplate { get; set; }
+    public VideoCropConfig? TemplateCrop { get; set; }
+    public VideoCanvasConfig? TemplateCanvas { get; set; }
+    public VideoColorConfig? TemplateColorGrade { get; set; }
+    public List<VideoOverlayItem> TemplateOverlays { get; set; } = new();
+    public double TemplateReferenceDuration { get; set; }
+    public string? TemplateCustomBgmFullPath { get; set; }
+    public double TemplateCustomBgmVolume { get; set; } = 0.18;
+    public bool TemplateCustomBgmAutoDuck { get; set; } = true;
+
+    public bool HasAnyVisualTemplate =>
+        (TemplateCrop?.HasEffectiveCrop == true) ||
+        (TemplateCanvas?.HasEffectiveCanvas == true) ||
+        (TemplateColorGrade?.HasEffectiveColorGrade == true) ||
+        (TemplateOverlays is { Count: > 0 }) ||
+        (!string.IsNullOrWhiteSpace(TemplateCustomBgmFullPath) && File.Exists(TemplateCustomBgmFullPath));
 }
 
 public record BatchRunSummary(

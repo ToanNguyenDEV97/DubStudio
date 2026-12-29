@@ -39,15 +39,12 @@ public static class HardwareInfoService
     private static (string Tier, int Concurrency) ComputeRecommendation(
         bool hasNvidia, int vramGb, int cores, int ramGb)
     {
-        // Giới hạn tối đa 5 luồng cho Edge-TTS để tránh bị Microsoft siết kết nối WebSocket đồng thời
+        // Giữ 2 luồng ổn định cho Edge-TTS để tránh hiện tượng Bing treo socket (blackhole) khi bắn ≥ 3 kết nối song song
         if (hasNvidia && (vramGb >= 6 || ramGb >= 16) && cores >= 8)
-            return ("Cao", 5);
+            return ("Cao", 2);
 
         if ((hasNvidia || cores >= 8) && ramGb >= 16)
-            return ("Cân bằng", 4);
-
-        if (cores >= 6 && ramGb >= 8)
-            return ("Nhẹ", 3);
+            return ("Cân bằng", 2);
 
         return ("Nhẹ", 2);
     }
