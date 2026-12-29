@@ -1,28 +1,27 @@
 <Window x:Class="DubStudio.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Cài đặt AI &amp; Hệ thống"
-        Width="740" Height="690"
+        Title="Cài đặt"
+        Width="740" Height="680"
         MinWidth="640" MinHeight="560"
         WindowStartupLocation="CenterOwner"
         WindowStyle="None"
         ResizeMode="CanResize"
-        Background="#141417" Foreground="#F4F4F5">
+        Background="#0E0E11" Foreground="#F4F4F5">
 
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="34"
+        <WindowChrome CaptionHeight="36"
                       ResizeBorderThickness="5"
                       GlassFrameThickness="0"
                       CornerRadius="0"/>
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <!-- Nút đóng cửa sổ trên thanh tiêu đề tối -->
         <Style x:Key="ModalCloseButton" TargetType="Button">
             <Setter Property="Width" Value="42"/>
-            <Setter Property="Height" Value="34"/>
+            <Setter Property="Height" Value="36"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#A1A1AA"/>
+            <Setter Property="Foreground" Value="#9A9AA8"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
@@ -43,20 +42,17 @@
             </Setter>
         </Style>
 
-        <!-- Thanh cuộn mảnh nền tối (tự áp cho mọi ScrollViewer & TextBox trong Settings) -->
+        <!-- Thanh cuộn mảnh tối -->
         <Style x:Key="DarkScrollThumb" TargetType="Thumb">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="IsTabStop" Value="False"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Thumb">
-                        <Border x:Name="ThumbBd"
-                                Background="#343442"
-                                CornerRadius="3.5"
-                                Margin="1"/>
+                        <Border x:Name="ThumbBd" Background="#2E2E3A" CornerRadius="3.5" Margin="1"/>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ThumbBd" Property="Background" Value="#4C4C5E"/>
+                                <Setter TargetName="ThumbBd" Property="Background" Value="#48485A"/>
                             </Trigger>
                             <Trigger Property="IsDragging" Value="True">
                                 <Setter TargetName="ThumbBd" Property="Background" Value="#E5B84B"/>
@@ -82,11 +78,9 @@
         </Style>
 
         <Style TargetType="ScrollBar">
-            <Setter Property="Stylus.IsPressAndHoldEnabled" Value="False"/>
-            <Setter Property="Stylus.IsFlicksEnabled" Value="False"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Width" Value="8"/>
-            <Setter Property="MinWidth" Value="8"/>
+            <Setter Property="Width" Value="7"/>
+            <Setter Property="MinWidth" Value="7"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollBar">
@@ -106,109 +100,30 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-            <Style.Triggers>
-                <Trigger Property="Orientation" Value="Horizontal">
-                    <Setter Property="Width" Value="Auto"/>
-                    <Setter Property="MinWidth" Value="0"/>
-                    <Setter Property="Height" Value="8"/>
-                    <Setter Property="MinHeight" Value="8"/>
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="ScrollBar">
-                                <Grid Background="Transparent" Margin="2,1">
-                                    <Track x:Name="PART_Track" IsDirectionReversed="False" Focusable="False">
-                                        <Track.DecreaseRepeatButton>
-                                            <RepeatButton Style="{StaticResource ScrollPageButton}" Command="ScrollBar.PageLeftCommand"/>
-                                        </Track.DecreaseRepeatButton>
-                                        <Track.Thumb>
-                                            <Thumb Style="{StaticResource DarkScrollThumb}"/>
-                                        </Track.Thumb>
-                                        <Track.IncreaseRepeatButton>
-                                            <RepeatButton Style="{StaticResource ScrollPageButton}" Command="ScrollBar.PageRightCommand"/>
-                                        </Track.IncreaseRepeatButton>
-                                    </Track>
-                                </Grid>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- CheckBox tối đồng bộ màu vàng gold -->
-        <Style TargetType="CheckBox">
-            <Setter Property="Foreground" Value="#E4E4E7"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="CheckBox">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border x:Name="Box"
-                                    Width="16" Height="16"
-                                    Background="#141418"
-                                    BorderBrush="#3C3C4A"
-                                    BorderThickness="1.2"
-                                    CornerRadius="4"
-                                    Margin="0,0,8,0"
-                                    VerticalAlignment="Center">
-                                <Path x:Name="CheckMark"
-                                      Data="M3,8.5 L6.5,12 L13,4.5"
-                                      Stroke="#121214"
-                                      StrokeThickness="2"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"
-                                      Visibility="Collapsed"
-                                      HorizontalAlignment="Center"
-                                      VerticalAlignment="Center"/>
-                            </Border>
-                            <ContentPresenter VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Box" Property="BorderBrush" Value="#E5B84B"/>
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Box" Property="Background" Value="#E5B84B"/>
-                                <Setter TargetName="Box" Property="BorderBrush" Value="#E5B84B"/>
-                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
 
         <Style x:Key="SettingsTabPill" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#A1A1AA"/>
+            <Setter Property="Foreground" Value="#8E8E9B"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="14,7"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#202028"/>
-                                <Setter Property="Foreground" Value="#F4F4F5"/>
+                                <Setter Property="Foreground" Value="#E4E4EC"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#2A2315"/>
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="#7A5E22"/>
-                                <Setter Property="Foreground" Value="#F5D06B"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#2A2A35"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -217,80 +132,73 @@
         </Style>
 
         <Style x:Key="SectionCard" TargetType="Border">
-            <Setter Property="Background" Value="#1B1B20"/>
-            <Setter Property="BorderBrush" Value="#282832"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Background" Value="#16161A"/>
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="14"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
 
         <Style x:Key="StatPill" TargetType="Border">
-            <Setter Property="Background" Value="#141418"/>
-            <Setter Property="BorderBrush" Value="#2C2C38"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Background" Value="#1F1F26"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="Padding" Value="11,8"/>
+        </Style>
+
+        <Style x:Key="DangerFlatButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#2A1B1E"/>
+            <Setter Property="Foreground" Value="#FCA5A5"/>
         </Style>
     </Window.Resources>
 
-    <!-- VIỀN TỐI BAO QUANH CỬA SỔ -->
-    <Border Background="#141417" BorderBrush="#2C2C38" BorderThickness="1">
+    <Border Background="#0E0E11" BorderBrush="#24242E" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="34"/>
+                <RowDefinition Height="36"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- THANH TIÊU ĐỀ TỐI ĐỒNG BỘ MAINWINDOW -->
-            <Border Grid.Row="0" Background="#0D0D10" BorderBrush="#1E1E26" BorderThickness="0,0,0,1">
+            <!-- THANH TIÊU ĐỀ -->
+            <Border Grid.Row="0" Background="#0E0E11" BorderBrush="#1C1C24" BorderThickness="0,0,0,1">
                 <DockPanel LastChildFill="False">
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <Border Background="#E5B84B" CornerRadius="3" Width="15" Height="15" Margin="0,0,8,0">
+                        <Border Background="#E5B84B" CornerRadius="4" Width="16" Height="16" Margin="0,0,8,0">
                             <TextBlock Text="D" FontSize="10" FontWeight="Black" Foreground="#121214" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
-                        <TextBlock Text="Cài đặt AI &amp; Hệ thống" FontSize="12" FontWeight="SemiBold" Foreground="#E4E4E7" VerticalAlignment="Center"/>
+                        <TextBlock Text="Cài đặt" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4F4F5" VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <Button DockPanel.Dock="Right"
-                            Content="✕"
-                            FontSize="11"
-                            Style="{StaticResource ModalCloseButton}"
-                            ToolTip="Đóng"
-                            Click="BtnCancel_Click"/>
+                    <Button DockPanel.Dock="Right" Content="✕" FontSize="11" Style="{StaticResource ModalCloseButton}" ToolTip="Đóng" Click="BtnCancel_Click"/>
                 </DockPanel>
             </Border>
 
-            <!-- NỘI DUNG CHÍNH -->
-            <Grid Grid.Row="1" Margin="16,14,16,16">
+            <!-- NỘI DUNG -->
+            <Grid Grid.Row="1" Margin="16,12,16,14">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- THANH 4 TAB ĐIỀU HƯỚNG -->
-                <Border Grid.Row="0" Background="#1A1A20" BorderBrush="#282832" BorderThickness="1" CornerRadius="10" Padding="6" Margin="0,0,0,14">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="TabGeneral" Content="⚙ Cài đặt chung" GroupName="SettingsNav" IsChecked="True" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
-                        <RadioButton x:Name="TabApiKeys" Content="🔑 Khóa API" GroupName="SettingsNav" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
-                        <RadioButton x:Name="TabStorage" Content="📁 Thư mục" GroupName="SettingsNav" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
-                        <RadioButton x:Name="TabModels" Content="🧠 Mô hình AI" GroupName="SettingsNav" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
-                    </StackPanel>
+                <!-- 4 TAB PHẲNG -->
+                <Border Grid.Row="0" Background="#16161A" CornerRadius="8" Padding="4" Margin="0,0,0,12">
+                    <UniformGrid Columns="4">
+                        <RadioButton x:Name="TabGeneral" Content="Chung" GroupName="SettingsNav" IsChecked="True" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
+                        <RadioButton x:Name="TabApiKeys" Content="Khóa API" GroupName="SettingsNav" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
+                        <RadioButton x:Name="TabStorage" Content="Lưu trữ" GroupName="SettingsNav" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
+                        <RadioButton x:Name="TabModels" Content="Mô hình AI" GroupName="SettingsNav" Style="{StaticResource SettingsTabPill}" Checked="SettingsTab_Changed"/>
+                    </UniformGrid>
                 </Border>
 
-                <!-- NỘI DUNG TỪNG TAB -->
-                <ScrollViewer Grid.Row="1" Padding="0,0,6,0" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer Grid.Row="1" Padding="0,0,4,0" VerticalScrollBarVisibility="Auto">
                     <Grid>
-                        <!-- ==================== TAB 1: CÀI ĐẶT CHUNG ==================== -->
+                        <!-- ==================== TAB 1: CHUNG ==================== -->
                         <StackPanel x:Name="PanelTabGeneral">
-                            <!-- Thẻ quét cấu hình phần cứng -->
                             <Border Style="{StaticResource SectionCard}">
                                 <StackPanel>
-                                    <DockPanel Margin="0,0,0,10">
-                                        <TextBlock Text="CẤU HÌNH MÁY &amp; ĐỀ XUẤT HIỆU NĂNG" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
-                                        <Border Background="#2A2315" BorderBrush="#7A5E22" BorderThickness="1" CornerRadius="12" Padding="10,3" HorizontalAlignment="Right">
-                                            <TextBlock x:Name="TxtHwTier" Text="Gợi ý: Cân bằng" FontSize="11" FontWeight="SemiBold" Foreground="#F5D06B"/>
+                                    <DockPanel Margin="0,0,0,9">
+                                        <TextBlock Text="PHẦN CỨNG" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" VerticalAlignment="Center"/>
+                                        <Border Background="#1F1F26" CornerRadius="6" Padding="9,3" HorizontalAlignment="Right">
+                                            <TextBlock x:Name="TxtHwTier" Text="Cân bằng" FontSize="11" FontWeight="SemiBold" Foreground="#E5B84B"/>
                                         </Border>
                                     </DockPanel>
 
@@ -298,25 +206,25 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="8"/>
-                                            <ColumnDefinition Width="125"/>
+                                            <ColumnDefinition Width="120"/>
                                             <ColumnDefinition Width="8"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <Border Grid.Column="0" Style="{StaticResource StatPill}">
                                             <StackPanel>
-                                                <TextBlock Text="CPU" FontSize="10" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="CPU" FontSize="10" Foreground="#7A7A88"/>
                                                 <TextBlock x:Name="TxtHwCpu" Text="Đang quét..." FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Grid.Column="2" Style="{StaticResource StatPill}">
                                             <StackPanel>
-                                                <TextBlock Text="RAM" FontSize="10" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="RAM" FontSize="10" Foreground="#7A7A88"/>
                                                 <TextBlock x:Name="TxtHwRam" Text="..." FontSize="12" FontWeight="SemiBold" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Grid.Column="4" Style="{StaticResource StatPill}">
                                             <StackPanel>
-                                                <TextBlock Text="GPU NVIDIA" FontSize="10" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="GPU" FontSize="10" Foreground="#7A7A88"/>
                                                 <TextBlock x:Name="TxtHwGpu" Text="..." FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </Border>
@@ -324,33 +232,32 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Luồng TTS & Tự động hóa -->
                             <Border Style="{StaticResource SectionCard}">
                                 <StackPanel>
-                                    <TextBlock Text="TỐI ƯU XỬ LÝ &amp; TỰ ĐỘNG HÓA" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
+                                    <TextBlock Text="XỬ LÝ TỰ ĐỘNG" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="0,0,0,10"/>
 
                                     <Grid Margin="0,0,0,12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="12"/>
-                                            <ColumnDefinition Width="180"/>
+                                            <ColumnDefinition Width="150"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Số luồng tạo giọng song song (TTS)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                            <ComboBox x:Name="CmbTtsConcurrency">
-                                                <ComboBoxItem Tag="0" Content="Tự động theo cấu hình máy (Khuyên dùng)"/>
-                                                <ComboBoxItem Tag="1" Content="1 luồng (An toàn tối đa, máy yếu)"/>
-                                                <ComboBoxItem Tag="2" Content="2 luồng (Nhẹ)"/>
-                                                <ComboBoxItem Tag="3" Content="3 luồng (Cân bằng)"/>
-                                                <ComboBoxItem Tag="4" Content="4 luồng (Nhanh)"/>
-                                                <ComboBoxItem Tag="5" Content="5 luồng (Rất nhanh)"/>
-                                                <ComboBoxItem Tag="6" Content="6 luồng (Tối đa)"/>
+                                            <TextBlock Text="Luồng TTS" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                            <ComboBox x:Name="CmbTtsConcurrency" ToolTip="Số câu tạo giọng song song cùng lúc">
+                                                <ComboBoxItem Tag="0" Content="Tự động"/>
+                                                <ComboBoxItem Tag="1" Content="1 luồng"/>
+                                                <ComboBoxItem Tag="2" Content="2 luồng"/>
+                                                <ComboBoxItem Tag="3" Content="3 luồng"/>
+                                                <ComboBoxItem Tag="4" Content="4 luồng"/>
+                                                <ComboBoxItem Tag="5" Content="5 luồng"/>
+                                                <ComboBoxItem Tag="6" Content="6 luồng"/>
                                             </ComboBox>
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Thử lại khi API lỗi 429/503" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                            <ComboBox x:Name="CmbMaxRetry">
+                                            <TextBlock Text="Thử lại API" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                            <ComboBox x:Name="CmbMaxRetry" ToolTip="Số lần thử lại tự động khi gặp lỗi 429 hoặc 503">
                                                 <ComboBoxItem Content="0"/>
                                                 <ComboBoxItem Content="1"/>
                                                 <ComboBoxItem Content="2"/>
@@ -360,63 +267,60 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <CheckBox x:Name="ChkSendKeyframes"
-                                              Content="Đọc 5 khung hình đầu video (1 lần duy nhất) để lập Hồ sơ phim &amp; xưng hô"
-                                              Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="ChkAutoExtendSlot"
-                                            Content="Tự nới khung thời lượng vào khoảng lặng khi lời đọc dài hơn thoại gốc (giảm méo tiếng)"
-                                            Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="ChkAutoShortenOverflow"
-                                              Content="Tự động gọi AI rút gọn các câu tràn khung ngay sau khi tạo giọng xong"
-                                              Margin="0,0,0,8"/>
-
-                                    <CheckBox x:Name="ChkEnableVocalSep"
-                                              Content="Tách giọng gốc giữ nguyên nhạc nền &amp; SFX (ONNX Kim_Vocal_2 — tải ở tab Mô hình AI)"/>
+                                    <UniformGrid Columns="2">
+                                        <CheckBox x:Name="ChkSendKeyframes" Content="Đọc 5 khung hình đầu" Margin="0,0,8,8"
+                                                  ToolTip="Gửi 5 ảnh đầu video 1 lần duy nhất để lập Hồ sơ phim và đại từ xưng hô"/>
+                                        <CheckBox x:Name="ChkAutoExtendSlot" Content="Tự nới khung thoại" Margin="0,0,0,8"
+                                                  ToolTip="Tự nới thời lượng vào khoảng lặng khi lời đọc dài hơn thoại gốc để giảm méo tiếng"/>
+                                        <CheckBox x:Name="ChkAutoShortenOverflow" Content="Tự rút gọn câu dài" Margin="0,0,8,0"
+                                                  ToolTip="Tự gọi AI rút gọn các câu tràn khung sau khi tạo giọng xong"/>
+                                        <CheckBox x:Name="ChkEnableVocalSep" Content="Tách nhạc nền (ONNX)"
+                                                  ToolTip="Xóa giọng gốc, giữ nguyên nhạc nền &amp; SFX bằng Kim_Vocal_2 (tải ở tab Mô hình AI)"/>
+                                    </UniformGrid>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Nguồn tạo giọng đọc (TTS) -->
-                            <Border Style="{StaticResource SectionCard}">
+                            <Border Style="{StaticResource SectionCard}" Margin="0">
                                 <StackPanel>
-                                    <TextBlock Text="NGUỒN TẠO GIỌNG ĐỌC (TTS)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
+                                    <TextBlock Text="NGUỒN GIỌNG ĐỌC" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="0,0,0,10"/>
 
                                     <ComboBox x:Name="CmbTtsProvider" SelectionChanged="CmbTtsProvider_SelectionChanged" Margin="0,0,0,10">
-                                        <ComboBoxItem Content="Edge-TTS C# Native (Online miễn phí · Không cần tải model)" Tag="EdgeCli"/>
-                                        <ComboBoxItem Content="Local AI HTTP (Fish Speech / VieNeu Server / F5-TTS / OpenAI)" Tag="LocalHttp"/>
-                                        <ComboBoxItem Content="VieNeu-TTS v3 (Offline tích hợp · 48 kHz · 25 giọng · Không cần Python)" Tag="VieNeuSidecar"/>
+                                        <ComboBoxItem Content="Edge-TTS (Online · Miễn phí)" Tag="EdgeCli"/>
+                                        <ComboBoxItem Content="Local HTTP (Fish / VieNeu / F5)" Tag="LocalHttp"/>
+                                        <ComboBoxItem Content="VieNeu-TTS v3 (Offline · 48 kHz)" Tag="VieNeuSidecar"/>
                                     </ComboBox>
 
-                                    <!-- Khối cấu hình Local AI HTTP -->
+                                    <!-- Local HTTP TTS -->
                                     <StackPanel x:Name="PanelLocalTts" Visibility="Collapsed" Margin="0,0,0,8">
                                         <DockPanel Margin="0,0,0,6">
-                                            <TextBlock Text="Chuẩn kết nối Local TTS" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Giao thức" FontSize="11.5" Foreground="#A1A1B0" VerticalAlignment="Center"/>
                                             <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-                                                <Button Content="OpenAI" Click="BtnPresetLocalOpenAi_Click" FontSize="10.5" Padding="7,2" Margin="0,0,4,0"/>
-                                                <Button Content="Fish Speech" Click="BtnPresetFishSpeech_Click" FontSize="10.5" Padding="7,2" Margin="0,0,4,0"/>
-                                                <Button Content="VieNeu-TTS" Click="BtnPresetVieNeu_Click" FontSize="10.5" Padding="7,2" Margin="0,0,4,0"/>
-                                                <Button Content="F5-TTS" Click="BtnPresetF5Tts_Click" FontSize="10.5" Padding="7,2"/>
+                                                <Button Content="OpenAI" Click="BtnPresetLocalOpenAi_Click" FontSize="10.8" Padding="8,3" Margin="0,0,4,0"/>
+                                                <Button Content="Fish Speech" Click="BtnPresetFishSpeech_Click" FontSize="10.8" Padding="8,3" Margin="0,0,4,0"/>
+                                                <Button Content="VieNeu" Click="BtnPresetVieNeu_Click" FontSize="10.8" Padding="8,3" Margin="0,0,4,0"/>
+                                                <Button Content="F5-TTS" Click="BtnPresetF5Tts_Click" FontSize="10.8" Padding="8,3"/>
                                             </StackPanel>
                                         </DockPanel>
 
-                                        <ComboBox x:Name="CmbLocalTtsProtocol" Margin="0,0,0,10">
+                                        <ComboBox x:Name="CmbLocalTtsProtocol" Margin="0,0,0,8">
                                             <ComboBoxItem Tag="OpenAiCompatible" Content="OpenAI-Compatible (/v1/audio/speech)"/>
-                                            <ComboBoxItem Tag="FishSpeech" Content="Fish Speech API Server (/v1/tts)"/>
-                                            <ComboBoxItem Tag="VieNeuGradio" Content="VieNeu-TTS / Gradio API"/>
-                                            <ComboBoxItem Tag="F5Tts" Content="F5-TTS HTTP Server (multipart)"/>
+                                            <ComboBoxItem Tag="FishSpeech" Content="Fish Speech (/v1/tts)"/>
+                                            <ComboBoxItem Tag="VieNeuGradio" Content="VieNeu / Gradio"/>
+                                            <ComboBoxItem Tag="F5Tts" Content="F5-TTS (multipart)"/>
                                         </ComboBox>
 
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="1.6*"/>
-                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="8"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
-                                                <TextBlock Text="Local TTS Endpoint URL" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                                <TextBlock Text="Endpoint URL" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
                                                 <TextBox x:Name="TxtLocalTtsUrl"/>
                                             </StackPanel>
                                             <StackPanel Grid.Column="2">
-                                                <TextBlock Text="API Key / Token (nếu có)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                                <TextBlock Text="API Key" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
                                                 <TextBox x:Name="TxtLocalTtsKey"/>
                                             </StackPanel>
                                         </Grid>
@@ -424,181 +328,132 @@
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="8"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
-                                                <TextBlock Text="Model / Tên API Gradio" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                                <TextBox x:Name="TxtLocalTtsModel" ToolTip="OpenAI: tts-1 · Gradio: synthesize hoặc tên fn"/>
+                                                <TextBlock Text="Model" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                                <TextBox x:Name="TxtLocalTtsModel" ToolTip="OpenAI: tts-1 · Gradio: synthesize hoặc tên hàm"/>
                                             </StackPanel>
                                             <StackPanel Grid.Column="2">
-                                                <TextBlock Text="Voice ID / Reference ID" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                                <TextBox x:Name="TxtLocalTtsVoice" ToolTip="Tên giọng mặc định hoặc reference_id trên Fish Speech"/>
+                                                <TextBlock Text="Voice ID" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                                <TextBox x:Name="TxtLocalTtsVoice" ToolTip="Tên giọng mặc định hoặc reference_id"/>
                                             </StackPanel>
                                         </Grid>
 
-                                        <TextBlock Text="File giọng mẫu clone (tùy chọn — Fish Speech / VieNeu-TTS / F5-TTS)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Giọng mẫu" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="6"/>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="6"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" x:Name="TxtLocalTtsRefAudio"/>
-                                            <Button Grid.Column="2" Content="Chọn file..." Click="BtnBrowseRefAudio_Click" Padding="10,4"/>
-                                            <Button Grid.Column="4" Content="Xóa" Click="BtnClearRefAudio_Click" Padding="8,4"/>
+                                            <TextBox Grid.Column="0" x:Name="TxtLocalTtsRefAudio" ToolTip="Tệp âm thanh 5–15 giây để nhân bản giọng (tùy chọn)"/>
+                                            <Button Grid.Column="2" Content="Chọn..." Click="BtnBrowseRefAudio_Click" Padding="10,4"/>
+                                            <Button Grid.Column="4" Content="Xóa" Click="BtnClearRefAudio_Click" Padding="9,4"/>
                                         </Grid>
 
-                                        <TextBlock Text="Lời thoại file giọng mẫu (Reference Text)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="TxtLocalTtsRefText" Margin="0,0,0,10" ToolTip="Gõ chính xác câu nói có trong file giọng mẫu"/>
+                                        <TextBlock Text="Lời thoại mẫu" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtLocalTtsRefText" Margin="0,0,0,10" ToolTip="Nhập chính xác câu nói trong tệp giọng mẫu"/>
 
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                                                <Button x:Name="BtnTestLocalTts"
-                                                        Content="▶ Nghe thử kết nối"
-                                                        Click="BtnTestLocalTts_Click"
-                                                        Background="#252116"
-                                                        BorderBrush="#7A5E22"
-                                                        Foreground="#F5D06B"
-                                                        Padding="12,5"
-                                                        Margin="0,0,6,0"/>
-                                                <Button x:Name="BtnStopTestTts"
-                                                        Content="⏹ Dừng"
-                                                        Click="BtnStopTestTts_Click"
-                                                        Padding="9,5"/>
+                                                <Button x:Name="BtnTestLocalTts" Content="▶ Nghe thử" Click="BtnTestLocalTts_Click" Padding="12,5" Margin="0,0,6,0"/>
+                                                <Button x:Name="BtnStopTestTts" Content="⏹ Dừng" Click="BtnStopTestTts_Click" Padding="10,5"/>
                                             </StackPanel>
-                                            <TextBlock x:Name="TxtLocalTtsTestStatus"
-                                                       Text="Nhấn Nghe thử để kiểm tra server Local TTS."
-                                                       FontSize="11"
-                                                       Foreground="#A1A1AA"
-                                                       VerticalAlignment="Center"
-                                                       Margin="10,0,0,0"
-                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="TxtLocalTtsTestStatus" Text="" FontSize="11" Foreground="#8E8E9B" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
                                         </DockPanel>
                                     </StackPanel>
 
-                                    <!-- Khối cấu hình VieNeu-TTS v3 Offline Sidecar -->
-                                    <Border x:Name="PanelVieNeuSidecar" Visibility="Collapsed" Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,8">
+                                    <!-- VieNeu-TTS v3 Offline -->
+                                    <Border x:Name="PanelVieNeuSidecar" Visibility="Collapsed" Background="#1F1F26" CornerRadius="7" Padding="12,10" Margin="0,0,0,8"
+                                            ToolTip="Hỗ trợ đọc trộn tiếng Việt – Anh tự nhiên và thẻ cảm xúc [cười], [thở dài], [hắng giọng]">
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,8">
-                                                <TextBlock Text="CẤU HÌNH VIENEU-TTS V3 OFFLINE" FontSize="10.5" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
-                                                <Button x:Name="BtnGoToModelsTab"
-                                                        Content="⬇ Mở tab Mô hình AI để cài đặt"
-                                                        Click="BtnGoToModelsTab_Click"
-                                                        HorizontalAlignment="Right"
-                                                        FontSize="10.5"
-                                                        Padding="8,2"/>
+                                                <TextBlock Text="VIENEU V3 OFFLINE" FontSize="10.5" FontWeight="Bold" Foreground="#9A9AA8" VerticalAlignment="Center"/>
+                                                <Button x:Name="BtnGoToModelsTab" Content="Cài ở Mô hình AI" Click="BtnGoToModelsTab_Click" HorizontalAlignment="Right" FontSize="11" Padding="9,3"/>
                                             </DockPanel>
 
-                                            <TextBlock Text="Chế độ mô hình chạy trên CPU (ONNX Runtime)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Cấu hình mô hình" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
                                             <ComboBox x:Name="CmbVieNeuProfile" Margin="0,0,0,8">
-                                                <ComboBoxItem Tag="v3turbo-fp32" Content="v3 Turbo · FP32 (48 kHz — Chuẩn nhất, an toàn mọi CPU)" IsSelected="True"/>
-                                                <ComboBoxItem Tag="v3turbo-int8" Content="v3 Turbo · INT8 (48 kHz — Nhanh hơn 1.6x, cần CPU có VNNI)"/>
-                                                <ComboBoxItem Tag="v3nano" Content="v3 Nano (24 kHz — Siêu nhẹ cho laptop / CPU đời cũ)"/>
+                                                <ComboBoxItem Tag="v3turbo-fp32" Content="v3 Turbo · FP32 (Chuẩn)" IsSelected="True"/>
+                                                <ComboBoxItem Tag="v3turbo-int8" Content="v3 Turbo · INT8 (Nhanh)"/>
+                                                <ComboBoxItem Tag="v3nano" Content="v3 Nano (Nhẹ)"/>
                                             </ComboBox>
 
-                                            <TextBlock Text="File giọng mẫu nhân bản 3–8 giây (để trống để dùng 25 giọng dựng sẵn)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Giọng mẫu (3–8s)" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
                                             <Grid Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="8"/>
+                                                    <ColumnDefinition Width="6"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="6"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBox Grid.Column="0" x:Name="TxtVieNeuRefAudio"/>
-                                                <Button Grid.Column="2" Content="Chọn file..." Click="BtnBrowseVieNeuRefAudio_Click" Padding="10,4"/>
-                                                <Button Grid.Column="4" Content="Xóa" Click="BtnClearVieNeuRefAudio_Click" Padding="8,4"/>
+                                                <TextBox Grid.Column="0" x:Name="TxtVieNeuRefAudio" ToolTip="Để trống để dùng 25 giọng dựng sẵn"/>
+                                                <Button Grid.Column="2" Content="Chọn..." Click="BtnBrowseVieNeuRefAudio_Click" Padding="10,4"/>
+                                                <Button Grid.Column="4" Content="Xóa" Click="BtnClearVieNeuRefAudio_Click" Padding="9,4"/>
                                             </Grid>
 
-                                            <TextBlock Text="Lời thoại file giọng mẫu (tùy chọn — giúp bám sát phát âm hơn)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                            <TextBox x:Name="TxtVieNeuRefText" Margin="0,0,0,8"/>
-
-                                            <TextBlock Text="Mẹo: Hỗ trợ đọc trộn tiếng Việt – Anh tự nhiên và thẻ cảm xúc [cười], [thở dài], [hắng giọng]."
-                                                       TextWrapping="Wrap" FontSize="11" Foreground="#8E8E9B" Margin="0,0,0,10"/>
+                                            <TextBlock Text="Lời thoại mẫu" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                            <TextBox x:Name="TxtVieNeuRefText" Margin="0,0,0,10" ToolTip="Tùy chọn — giúp bám sát phát âm giọng mẫu hơn"/>
 
                                             <DockPanel>
                                                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                                                    <Button x:Name="BtnTestVieNeuSidecar"
-                                                            Content="▶ Nghe thử VieNeu v3"
-                                                            Click="BtnTestVieNeuSidecar_Click"
-                                                            Background="#252116"
-                                                            BorderBrush="#7A5E22"
-                                                            Foreground="#F5D06B"
-                                                            Padding="12,5"
-                                                            Margin="0,0,6,0"/>
-                                                    <Button Content="⏹ Dừng"
-                                                            Click="BtnStopTestTts_Click"
-                                                            Padding="9,5"/>
+                                                    <Button x:Name="BtnTestVieNeuSidecar" Content="▶ Nghe thử" Click="BtnTestVieNeuSidecar_Click" Padding="12,5" Margin="0,0,6,0"/>
+                                                    <Button Content="⏹ Dừng" Click="BtnStopTestTts_Click" Padding="10,5"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="TxtVieNeuQuickStatus"
-                                                           Text="Cần cài đặt 1 chạm ở tab Mô hình AI trước khi nghe thử."
-                                                           FontSize="11"
-                                                           Foreground="#A1A1AA"
-                                                           VerticalAlignment="Center"
-                                                           Margin="10,0,0,0"
-                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="TxtVieNeuQuickStatus" Text="" FontSize="11" Foreground="#8E8E9B" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
                                             </DockPanel>
                                         </StackPanel>
                                     </Border>
 
-                                    <Border Background="#141418" CornerRadius="6" Padding="10,7" Margin="0,4,0,0">
-                                        <TextBlock x:Name="TxtFfmpegStatus" Text="FFmpeg: Đang kiểm tra..." FontSize="11.5" Foreground="#A1A1AA" TextWrapping="Wrap"/>
+                                    <Border Background="#1F1F26" CornerRadius="6" Padding="10,7" Margin="0,2,0,0">
+                                        <TextBlock x:Name="TxtFfmpegStatus" Text="FFmpeg: Đang kiểm tra..." FontSize="11.2" Foreground="#9A9AA8" TextTrimming="CharacterEllipsis"/>
                                     </Border>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
 
-                        <!-- ==================== TAB 2: KHÓA API (2 CỘT MASTER-DETAIL) ==================== -->
+                        <!-- ==================== TAB 2: KHÓA API (2 CỘT PHẲNG) ==================== -->
                         <Grid x:Name="PanelTabApiKeys" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="220"/>
-                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="10"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
 
-                            <!-- CỘT TRÁI: DANH SÁCH NHÀ CUNG CẤP -->
+                            <!-- Cột trái: Danh sách hãng -->
                             <Border Grid.Column="0" Style="{StaticResource SectionCard}" Padding="8" Margin="0">
                                 <DockPanel>
-                                    <TextBlock DockPanel.Dock="Top"
-                                            Text="NHÀ CUNG CẤP DỊCH"
-                                            FontSize="10.5"
-                                            FontWeight="Bold"
-                                            Foreground="#E5B84B"
-                                            Margin="6,4,6,8"/>
+                                    <TextBlock DockPanel.Dock="Top" Text="NHÀ CUNG CẤP" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="6,3,6,8"/>
 
                                     <ListBox x:Name="ListAiProfiles"
-                                            Background="Transparent"
-                                            BorderThickness="0"
-                                            ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                            SelectionChanged="ListAiProfiles_SelectionChanged">
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             SelectionChanged="ListAiProfiles_SelectionChanged">
                                         <ListBox.ItemContainerStyle>
                                             <Style TargetType="ListBoxItem">
                                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                                 <Setter Property="Padding" Value="0"/>
-                                                <Setter Property="Margin" Value="0,0,0,5"/>
+                                                <Setter Property="Margin" Value="0,0,0,4"/>
                                                 <Setter Property="Background" Value="Transparent"/>
                                                 <Setter Property="Cursor" Value="Hand"/>
                                                 <Setter Property="Template">
                                                     <Setter.Value>
                                                         <ControlTemplate TargetType="ListBoxItem">
-                                                            <Border x:Name="ItemBd"
-                                                                    Background="#141418"
-                                                                    BorderBrush="#252530"
-                                                                    BorderThickness="1"
-                                                                    CornerRadius="8"
-                                                                    Padding="9,8">
+                                                            <Border x:Name="ItemBd" Background="#1C1C22" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" Padding="9,8">
                                                                 <ContentPresenter/>
                                                             </Border>
                                                             <ControlTemplate.Triggers>
                                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#1E1E26"/>
-                                                                    <Setter TargetName="ItemBd" Property="BorderBrush" Value="#3A3A4A"/>
+                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#25252F"/>
                                                                 </Trigger>
                                                                 <Trigger Property="IsSelected" Value="True">
-                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#252014"/>
+                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#282834"/>
                                                                     <Setter TargetName="ItemBd" Property="BorderBrush" Value="#E5B84B"/>
                                                                 </Trigger>
                                                             </ControlTemplate.Triggers>
@@ -611,32 +466,15 @@
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
                                                 <DockPanel>
-                                                    <Ellipse DockPanel.Dock="Left"
-                                                            Width="8" Height="8"
-                                                            Fill="{Binding StatusDotBrush}"
-                                                            VerticalAlignment="Center"
-                                                            Margin="0,0,8,0"/>
+                                                    <Ellipse DockPanel.Dock="Left" Width="7" Height="7" Fill="{Binding StatusDotBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                     <StackPanel>
                                                         <DockPanel>
-                                                            <Border DockPanel.Dock="Right"
-                                                                    Visibility="{Binding ActiveBadgeVisibility}"
-                                                                    Background="#E5B84B"
-                                                                    CornerRadius="4"
-                                                                    Padding="5,1"
-                                                                    Margin="4,0,0,0">
-                                                                <TextBlock Text="ĐANG DÙNG" FontSize="8.5" FontWeight="Black" Foreground="#121214"/>
+                                                            <Border DockPanel.Dock="Right" Visibility="{Binding ActiveBadgeVisibility}" Background="#E5B84B" CornerRadius="4" Padding="5,1" Margin="4,0,0,0">
+                                                                <TextBlock Text="MẶC ĐỊNH" FontSize="8.5" FontWeight="Black" Foreground="#121214"/>
                                                             </Border>
-                                                            <TextBlock Text="{Binding DisplayName}"
-                                                                    FontSize="12"
-                                                                    FontWeight="SemiBold"
-                                                                    Foreground="#F4F4F5"
-                                                                    TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold" Foreground="#F4F4F5" TextTrimming="CharacterEllipsis"/>
                                                         </DockPanel>
-                                                        <TextBlock Text="{Binding SubLabel}"
-                                                                FontSize="10.5"
-                                                                Foreground="#8E8E9B"
-                                                                TextTrimming="CharacterEllipsis"
-                                                                Margin="0,2,0,0"/>
+                                                        <TextBlock Text="{Binding SubLabel}" FontSize="10.5" Foreground="#8E8E9B" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                                     </StackPanel>
                                                 </DockPanel>
                                             </DataTemplate>
@@ -645,364 +483,271 @@
                                 </DockPanel>
                             </Border>
 
-                            <!-- CỘT PHẢI: CHI TIẾT HỒ SƠ ĐANG CHỌN -->
+                            <!-- Cột phải: Chi tiết hãng -->
                             <Border Grid.Column="2" Style="{StaticResource SectionCard}" Margin="0">
                                 <StackPanel x:Name="PanelProfileDetail">
-                                    <!-- Header hãng + nút Đặt làm mặc định -->
-                                    <DockPanel Margin="0,0,0,8">
+                                    <DockPanel Margin="0,0,0,10">
                                         <Button x:Name="BtnSetActiveProfile"
                                                 DockPanel.Dock="Right"
-                                                Content="★ Đặt làm mặc định"
+                                                Content="Đặt mặc định"
                                                 Click="BtnSetActiveProfile_Click"
-                                                Background="#252116"
-                                                BorderBrush="#7A5E22"
-                                                Foreground="#F5D06B"
-                                                Padding="10,4"
+                                                Padding="11,5"
                                                 FontSize="11.5"/>
                                         <StackPanel Margin="0,0,8,0">
                                             <TextBlock x:Name="TxtProfileTitle" Text="Google Gemini" FontSize="14" FontWeight="Bold" Foreground="#F4F4F5"/>
-                                            <TextBlock x:Name="TxtProfileHelp" Text="" FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                            <TextBlock x:Name="TxtProfileHelp" Text="" FontSize="11" Foreground="#8E8E9B" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </DockPanel>
 
-                                    <Border Height="1" Background="#282832" Margin="0,4,0,12"/>
-
-                                    <!-- Khối nhập API Key (ẩn với FreeWeb) -->
                                     <StackPanel x:Name="PanelProfileKeySection" Margin="0,0,0,12">
                                         <DockPanel Margin="0,0,0,5">
-                                            <TextBlock Text="API Key (dán mỗi dòng 1 key để xoay vòng khi gặp 429)" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                            <CheckBox x:Name="ChkMaskProfileKey" Content="Ẩn key" HorizontalAlignment="Right" IsChecked="True" Click="ChkMaskProfileKey_Click"/>
+                                            <TextBlock Text="API Key" FontSize="11.5" Foreground="#A1A1B0" VerticalAlignment="Center"
+                                                       ToolTip="Có thể dán nhiều key (mỗi dòng 1 key) để tự xoay vòng khi gặp 429"/>
+                                            <CheckBox x:Name="ChkMaskProfileKey" Content="Ẩn" HorizontalAlignment="Right" IsChecked="True" Click="ChkMaskProfileKey_Click"/>
                                         </DockPanel>
 
                                         <TextBox x:Name="TxtProfileApiKey"
-                                                Height="68"
-                                                AcceptsReturn="True"
-                                                TextWrapping="NoWrap"
-                                                VerticalScrollBarVisibility="Auto"
-                                                Visibility="Collapsed"
-                                                TextChanged="ProfileField_Changed"/>
+                                                 Height="66"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="NoWrap"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 Visibility="Collapsed"
+                                                 TextChanged="ProfileField_Changed"/>
 
                                         <Border x:Name="BoxProfileKeyMasked"
-                                                Background="#141418"
-                                                BorderBrush="#2C2C38"
-                                                BorderThickness="1"
+                                                Background="#1F1F26"
                                                 CornerRadius="6"
                                                 Padding="10,8"
                                                 Cursor="Hand"
                                                 MouseLeftButtonDown="BoxProfileKeyMasked_MouseLeftButtonDown">
                                             <TextBlock x:Name="TxtProfileKeyMasked"
-                                                    Text="(Chưa nhập khóa API — bấm vào đây hoặc bỏ tích Ẩn key để dán)"
-                                                    FontFamily="Consolas"
-                                                    FontSize="11.5"
-                                                    Foreground="#8E8E9B"
-                                                    TextWrapping="Wrap"/>
+                                                       Text="(Bấm để dán API Key)"
+                                                       FontFamily="Consolas"
+                                                       FontSize="11.5"
+                                                       Foreground="#8E8E9B"
+                                                       TextWrapping="Wrap"/>
                                         </Border>
                                     </StackPanel>
 
-                                    <!-- Khối chọn Model + Tải model (ẩn với FreeWeb) -->
                                     <StackPanel x:Name="PanelProfileModelSection" Margin="0,0,0,12">
-                                        <TextBlock Text="Model dịch chính (có thể chọn hoặc tự gõ tên)" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Model chính" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="6"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <ComboBox x:Name="CmbProfileModel"
-                                                    Grid.Column="0"
-                                                    IsEditable="True"
-                                                    SelectionChanged="CmbProfileModel_SelectionChanged"
-                                                    LostFocus="CmbProfileModel_LostFocus"/>
+                                                      Grid.Column="0"
+                                                      IsEditable="True"
+                                                      SelectionChanged="CmbProfileModel_SelectionChanged"
+                                                      LostFocus="CmbProfileModel_LostFocus"/>
                                             <Button x:Name="BtnFetchProfileModels"
                                                     Grid.Column="2"
                                                     Content="↻ Tải model"
                                                     Click="BtnFetchProfileModels_Click"
-                                                    Padding="10,4"/>
+                                                    Padding="10,5"/>
                                         </Grid>
 
-                                        <TextBlock Text="Model dự phòng khi lỗi 429/503 (cách nhau bằng dấu phẩy)" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="TxtProfileFallbackModels" Margin="0,0,0,10" TextChanged="ProfileField_Changed"/>
+                                        <TextBlock Text="Model dự phòng" FontSize="11.5" Foreground="#A1A1B0" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TxtProfileFallbackModels" Margin="0,0,0,10" TextChanged="ProfileField_Changed"
+                                                 ToolTip="Các model dự phòng cách nhau bằng dấu phẩy khi gặp 429/503"/>
 
-                                        <!-- Mục Nâng cao thu gọn: Base URL & Vision -->
-                                        <Expander Header="Nâng cao (Base URL &amp; hỗ trợ đọc ảnh)" Foreground="#A1A1AA" FontSize="11.5">
-                                            <Border Background="#141418" BorderBrush="#282832" BorderThickness="1" CornerRadius="7" Padding="10" Margin="0,6,0,0">
+                                        <Expander Header="Nâng cao" Foreground="#8E8E9B" FontSize="11.5">
+                                            <Border Background="#1F1F26" CornerRadius="7" Padding="10" Margin="0,6,0,0">
                                                 <StackPanel>
-                                                    <TextBlock Text="Base URL Endpoint" FontSize="11" Foreground="#A1A1AA" Margin="0,0,0,4"/>
-                                                    <TextBox x:Name="TxtProfileBaseUrl" Margin="0,0,0,8" TextChanged="ProfileField_Changed"/>
-                                                    <CheckBox x:Name="ChkProfileVision"
-                                                            Content="Hãng/Model này hỗ trợ đọc 5 khung hình đầu video (Vision)"
-                                                            Checked="ProfileField_Changed"
-                                                            Unchecked="ProfileField_Changed"/>
+                                                    <TextBlock Text="Base URL" FontSize="11" Foreground="#9A9AA8" Margin="0,0,0,4"/>
+                                                    <TextBox x:Name="TxtProfileBaseUrl" Background="#16161A" Margin="0,0,0,8" TextChanged="ProfileField_Changed"/>
+                                                    <CheckBox x:Name="ChkProfileVision" Content="Hỗ trợ đọc ảnh (Vision)" Checked="ProfileField_Changed" Unchecked="ProfileField_Changed"/>
                                                 </StackPanel>
                                             </Border>
                                         </Expander>
                                     </StackPanel>
 
-                                    <!-- Thanh Kiểm tra kết nối trực tiếp -->
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="10">
+                                    <Border Background="#1F1F26" CornerRadius="7" Padding="10">
                                         <DockPanel>
                                             <Button x:Name="BtnTestProfileConnection"
                                                     DockPanel.Dock="Left"
-                                                    Content="⚡ Kiểm tra kết nối"
+                                                    Content="⚡ Kiểm tra"
                                                     Click="BtnTestProfileConnection_Click"
-                                                    Background="#252116"
-                                                    BorderBrush="#7A5E22"
-                                                    Foreground="#F5D06B"
                                                     Padding="12,5"
                                                     Margin="0,0,10,0"/>
                                             <TextBlock x:Name="TxtProfileTestResult"
-                                                    Text="Bấm Kiểm tra để xác nhận Key và Model hoạt động trước khi lưu."
-                                                    FontSize="11.5"
-                                                    Foreground="#A1A1AA"
-                                                    TextWrapping="Wrap"
-                                                    VerticalAlignment="Center"/>
+                                                       Text="Kiểm tra Key &amp; Model"
+                                                       FontSize="11.5"
+                                                       Foreground="#9A9AA8"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"/>
                                         </DockPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>
                         </Grid>
-                        <!-- ==================== TAB 3: THƯ MỤC & DỌN CACHE ==================== -->
+
+                        <!-- ==================== TAB 3: LƯU TRỮ ==================== -->
                         <StackPanel x:Name="PanelTabStorage" Visibility="Collapsed">
                             <Border Style="{StaticResource SectionCard}">
                                 <StackPanel>
-                                    <TextBlock Text="THƯ MỤC XUẤT VIDEO MẶC ĐỊNH" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Nếu thiết lập thư mục này, video MP4 và phụ đề SRT xuất xong sẽ tự động sao chép thẳng vào đây."
-                                               FontSize="11.5" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock Text="THƯ MỤC XUẤT MẶC ĐỊNH" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="0,0,0,8"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="6"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="6"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBox Grid.Column="0" x:Name="TxtExportDir" IsReadOnly="True"/>
-                                        <Button Grid.Column="2" x:Name="BtnBrowseExportDir" Content="Chọn thư mục..." Click="BtnBrowseExportDir_Click" Padding="10,4"/>
-                                        <Button Grid.Column="4" x:Name="BtnResetExportDir" Content="Mặc định" Click="BtnResetExportDir_Click" Padding="10,4"/>
+                                        <TextBox Grid.Column="0" x:Name="TxtExportDir" IsReadOnly="True"
+                                                 ToolTip="Video và phụ đề sau khi xuất sẽ lưu thẳng vào thư mục này"/>
+                                        <Button Grid.Column="2" x:Name="BtnBrowseExportDir" Content="Chọn..." Click="BtnBrowseExportDir_Click" Padding="11,5"/>
+                                        <Button Grid.Column="4" x:Name="BtnResetExportDir" Content="Mặc định" Click="BtnResetExportDir_Click" Padding="10,5"/>
                                     </Grid>
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource SectionCard}">
+                            <Border Style="{StaticResource SectionCard}" Margin="0">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
-                                        <TextBlock Text="DUNG LƯỢNG LƯU TRỮ &amp; BỘ NHỚ ĐỆM" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" VerticalAlignment="Center"/>
-                                        <Button Content="↻ Quét lại" Click="BtnRefreshStorage_Click" HorizontalAlignment="Right" FontSize="11" Padding="8,2"/>
+                                        <TextBlock Text="DUNG LƯỢNG &amp; CACHE" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" VerticalAlignment="Center"/>
+                                        <Button Content="↻ Quét lại" Click="BtnRefreshStorage_Click" HorizontalAlignment="Right" FontSize="11" Padding="9,3"/>
                                     </DockPanel>
 
                                     <Border Style="{StaticResource StatPill}" Margin="0,0,0,8">
                                         <DockPanel>
-                                            <Button Content="Mở" Click="BtnOpenWorkspacesDir_Click" DockPanel.Dock="Right" Padding="10,4" VerticalAlignment="Center"/>
+                                            <Button Content="Mở" Click="BtnOpenWorkspacesDir_Click" DockPanel.Dock="Right" Padding="11,4" VerticalAlignment="Center"/>
                                             <StackPanel Margin="0,0,10,0">
-                                                <TextBlock Text="Dự án &amp; Cache làm việc" FontSize="12" FontWeight="SemiBold"/>
-                                                <TextBlock x:Name="TxtWorkspacesPath" FontSize="11" Foreground="#8E8E9B" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock x:Name="TxtWorkspacesStats" Text="Đang tính..." FontSize="11.5" Foreground="#F5D06B" Margin="0,3,0,0"/>
+                                                <TextBlock Text="Dự án &amp; Cache" FontSize="12" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtWorkspacesPath" FontSize="10.8" Foreground="#7A7A88" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="TxtWorkspacesStats" Text="Đang tính..." FontSize="11.5" Foreground="#E5B84B" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
 
                                     <Border Style="{StaticResource StatPill}" Margin="0,0,0,12">
                                         <DockPanel>
-                                            <Button Content="Mở" Click="BtnOpenModelsDir_Click" DockPanel.Dock="Right" Padding="10,4" VerticalAlignment="Center"/>
+                                            <Button Content="Mở" Click="BtnOpenModelsDir_Click" DockPanel.Dock="Right" Padding="11,4" VerticalAlignment="Center"/>
                                             <StackPanel Margin="0,0,10,0">
-                                                <TextBlock Text="Mô hình AI cục bộ (Whisper / ONNX)" FontSize="12" FontWeight="SemiBold"/>
-                                                <TextBlock x:Name="TxtModelsPath" FontSize="11" Foreground="#8E8E9B" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock x:Name="TxtModelsStats" Text="Đang tính..." FontSize="11.5" Foreground="#22D3EE" Margin="0,3,0,0"/>
+                                                <TextBlock Text="Mô hình AI cục bộ" FontSize="12" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtModelsPath" FontSize="10.8" Foreground="#7A7A88" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="TxtModelsStats" Text="Đang tính..." FontSize="11.5" Foreground="#D4D4DC" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
 
-                                    <WrapPanel>
-                                        <Button x:Name="BtnCleanTempCache"
-                                                Content="🧹 Xóa file tạm (Filmstrip, Keyframe, .tmp)"
-                                                Click="BtnCleanTempCache_Click"
-                                                Padding="12,6"
-                                                Margin="0,0,8,6"/>
-                                        <Button x:Name="BtnCleanOldProjects"
-                                                Content="🗑 Xóa các dự án cũ (giữ dự án đang mở)"
-                                                Click="BtnCleanOldProjects_Click"
-                                                Background="#2B181A"
-                                                BorderBrush="#7F2D36"
-                                                Foreground="#FCA5A5"
-                                                Padding="12,6"
-                                                Margin="0,0,0,6"/>
-                                    </WrapPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="BtnCleanTempCache" Content="Xóa tệp tạm" Click="BtnCleanTempCache_Click" Padding="12,6" Margin="0,0,8,0"
+                                                ToolTip="Xóa ảnh Filmstrip, Keyframe và các tệp .tmp không cần thiết"/>
+                                        <Button x:Name="BtnCleanOldProjects" Content="Xóa dự án cũ" Click="BtnCleanOldProjects_Click" Style="{StaticResource DangerFlatButton}" Padding="12,6"
+                                                ToolTip="Xóa toàn bộ dự án cũ trong Workspaces (giữ lại dự án đang mở)"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
 
                         <!-- ==================== TAB 4: MÔ HÌNH AI ==================== -->
                         <StackPanel x:Name="PanelTabModels" Visibility="Collapsed">
-                            <!-- Thanh tiến trình tải dùng chung -->
-                            <Border x:Name="PanelDownloadProgress"
-                                    Visibility="Collapsed"
-                                    Background="#182026"
-                                    BorderBrush="#254E5A"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="12"
-                                    Margin="0,0,0,12">
+                            <Border x:Name="PanelDownloadProgress" Visibility="Collapsed" Background="#1C2329" CornerRadius="7" Padding="12" Margin="0,0,0,10">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
-                                        <Button x:Name="BtnCancelDownload" Content="Hủy tải" Click="BtnCancelDownload_Click" DockPanel.Dock="Right" Padding="8,2" FontSize="11"/>
-                                        <TextBlock x:Name="TxtDownloadStatus" Text="Đang chuẩn bị tải..." FontSize="11.5" Foreground="#67E8F9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <Button x:Name="BtnCancelDownload" Content="Hủy" Click="BtnCancelDownload_Click" DockPanel.Dock="Right" Padding="9,2" FontSize="11"/>
+                                        <TextBlock x:Name="TxtDownloadStatus" Text="Đang tải..." FontSize="11.5" Foreground="#E4E4EC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     </DockPanel>
-                                    <ProgressBar x:Name="PbModelDownload" Height="8" Minimum="0" Maximum="100" Value="0" Foreground="#22D3EE" Background="#11161A"/>
+                                    <ProgressBar x:Name="PbModelDownload" Height="6" Minimum="0" Maximum="100" Value="0" Foreground="#E5B84B" Background="#11161A"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Thẻ cài đặt VieNeu-TTS v3 Offline -->
+                            <!-- VieNeu-TTS v3 -->
                             <Border Style="{StaticResource SectionCard}">
                                 <StackPanel>
-                                    <TextBlock Text="MÔ HÌNH GIỌNG ĐỌC OFFLINE TIẾNG VIỆT (VIENEU-TTS V3)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
-
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <TextBlock Text="GIỌNG ĐỌC OFFLINE" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="0,0,0,8"/>
+                                    <Border Style="{StaticResource StatPill}" ToolTip="Tự cài môi trường độc lập không cần Python + 25 giọng Bắc/Trung/Nam + nhân bản giọng 3–8s">
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                <Button x:Name="BtnInstallVieNeu"
-                                                        Content="⬇ Cài đặt 1 chạm"
-                                                        Click="BtnInstallVieNeu_Click"
-                                                        Background="#252116"
-                                                        BorderBrush="#7A5E22"
-                                                        Foreground="#F5D06B"
-                                                        Padding="12,5"/>
-                                                <Button x:Name="BtnUninstallVieNeu"
-                                                        Content="Gỡ bỏ"
-                                                        Click="BtnUninstallVieNeu_Click"
-                                                        Visibility="Collapsed"
-                                                        Background="#2B181A"
-                                                        BorderBrush="#7F2D36"
-                                                        Foreground="#FCA5A5"
-                                                        Padding="10,5"
-                                                        Margin="6,0,0,0"/>
+                                                <Button x:Name="BtnInstallVieNeu" Content="Cài đặt" Click="BtnInstallVieNeu_Click" Padding="12,5"/>
+                                                <Button x:Name="BtnUninstallVieNeu" Content="Gỡ bỏ" Click="BtnUninstallVieNeu_Click" Visibility="Collapsed" Style="{StaticResource DangerFlatButton}" Padding="10,5" Margin="6,0,0,0"/>
                                             </StackPanel>
                                             <StackPanel>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="VieNeu-TTS v3 Turbo / Nano (ONNX Runtime)" FontSize="12.5" FontWeight="SemiBold"/>
-                                                    <TextBlock Text="(48 kHz · Apache 2.0)" FontSize="11" Foreground="#8E8E9B" Margin="8,2,0,0"/>
-                                                </StackPanel>
-                                                <TextBlock Text="Tự cài môi trường cô lập không cần Python + 25 giọng Bắc/Trung/Nam + nhân bản giọng 3–8 giây."
-                                                           FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                                <TextBlock x:Name="TxtVieNeuInstallStatus" Text="• Chưa cài đặt" FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="VieNeu-TTS v3 (48 kHz · 25 giọng)" FontSize="12.2" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtVieNeuInstallStatus" Text="Chưa cài đặt" FontSize="11" Foreground="#8E8E9B" Margin="0,3,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>
-                            <!-- Thẻ cài đặt Ollama + Model dịch Offline 0đ -->
+
+                            <!-- Ollama Offline -->
                             <Border Style="{StaticResource SectionCard}">
                                 <StackPanel>
-                                    <TextBlock Text="MÔ HÌNH DỊCH THUẬT OFFLINE 0Đ (OLLAMA + QWEN)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
+                                    <TextBlock Text="DỊCH OFFLINE (OLLAMA)" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="0,0,0,8"/>
 
-                                    <!-- Hàng 1: Trạng thái & nút cài Ollama -->
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                    <Border Style="{StaticResource StatPill}" Margin="0,0,0,8" ToolTip="Tự tải &amp; cài đặt ngầm, không cần API Key, không giới hạn 429/402">
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                <Button x:Name="BtnInstallOllama"
-                                                        Content="⬇ Cài Ollama (1 chạm)"
-                                                        Click="BtnInstallOllama_Click"
-                                                        Background="#252116"
-                                                        BorderBrush="#7A5E22"
-                                                        Foreground="#F5D06B"
-                                                        Padding="11,5"/>
-                                                <Button x:Name="BtnStartOllama"
-                                                        Content="▶ Khởi chạy"
-                                                        Click="BtnStartOllama_Click"
-                                                        Visibility="Collapsed"
-                                                        Padding="10,5"
-                                                        Margin="6,0,0,0"/>
+                                                <Button x:Name="BtnInstallOllama" Content="Cài Ollama" Click="BtnInstallOllama_Click" Padding="11,5"/>
+                                                <Button x:Name="BtnStartOllama" Content="Khởi chạy" Click="BtnStartOllama_Click" Visibility="Collapsed" Padding="10,5" Margin="6,0,0,0"/>
                                             </StackPanel>
                                             <StackPanel>
-                                                <TextBlock Text="Ollama Runtime (Chạy AI dịch trên máy · Không cần API Key)" FontSize="12.5" FontWeight="SemiBold"/>
-                                                <TextBlock Text="Tự tải và cài đặt ngầm không cần PowerShell, không giới hạn lượt dịch 429/402."
-                                                        FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                                <TextBlock x:Name="TxtOllamaRuntimeStatus" Text="• Đang kiểm tra..." FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="Ollama Runtime" FontSize="12.2" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtOllamaRuntimeStatus" Text="Đang kiểm tra..." FontSize="11" Foreground="#8E8E9B" Margin="0,3,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
 
-                                    <!-- Hàng 2: Chọn & tải nhanh Model dịch Qwen -->
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <Border Style="{StaticResource StatPill}">
                                         <StackPanel>
-                                            <TextBlock Text="Tải model dịch phim tiếng Trung / Anh → Việt" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                             <Grid Margin="0,0,0,6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="8"/>
+                                                    <ColumnDefinition Width="6"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="6"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <ComboBox x:Name="CmbOllamaPullModel" Grid.Column="0">
-                                                    <ComboBoxItem Tag="qwen2.5:3b" Content="qwen2.5:3b (~1.9 GB · Laptop / Không GPU rời)" IsSelected="True"/>
-                                                    <ComboBoxItem Tag="qwen2.5:7b" Content="qwen2.5:7b (~4.7 GB · Máy có GPU 6–8 GB VRAM)"/>
-                                                    <ComboBoxItem Tag="qwen3:8b" Content="qwen3:8b (~5.2 GB · Đời mới · GPU 8 GB+ VRAM)"/>
+                                                <ComboBox x:Name="CmbOllamaPullModel" Grid.Column="0" Background="#16161A">
+                                                    <ComboBoxItem Tag="qwen2.5:3b" Content="qwen2.5:3b (1.9 GB · Nhẹ)" IsSelected="True"/>
+                                                    <ComboBoxItem Tag="qwen2.5:7b" Content="qwen2.5:7b (4.7 GB · GPU 6–8 GB)"/>
+                                                    <ComboBoxItem Tag="qwen3:8b" Content="qwen3:8b (5.2 GB · GPU 8 GB+)"/>
                                                 </ComboBox>
-                                                <Button x:Name="BtnPullOllamaModel"
-                                                        Grid.Column="2"
-                                                        Content="⬇ Tải &amp; Dùng ngay"
-                                                        Click="BtnPullOllamaModel_Click"
-                                                        Padding="10,4"/>
-                                                <Button x:Name="BtnDeleteOllamaModel"
-                                                        Grid.Column="4"
-                                                        Content="Xóa"
-                                                        Click="BtnDeleteOllamaModel_Click"
-                                                        Background="#2B181A"
-                                                        BorderBrush="#7F2D36"
-                                                        Foreground="#FCA5A5"
-                                                        Padding="10,4"/>
+                                                <Button x:Name="BtnPullOllamaModel" Grid.Column="2" Content="Tải &amp; Dùng" Click="BtnPullOllamaModel_Click" Padding="11,5"/>
+                                                <Button x:Name="BtnDeleteOllamaModel" Grid.Column="4" Content="Xóa" Click="BtnDeleteOllamaModel_Click" Style="{StaticResource DangerFlatButton}" Padding="10,5"/>
                                             </Grid>
-                                            <TextBlock x:Name="TxtOllamaModelsList"
-                                                    Text="Chưa có model Ollama nào trên máy."
-                                                    FontSize="11"
-                                                    Foreground="#8E8E9B"
-                                                    TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtOllamaModelsList" Text="Chưa có model nào" FontSize="11" Foreground="#8E8E9B" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Thẻ mô hình Whisper Local -->
+                            <!-- Whisper -->
                             <Border Style="{StaticResource SectionCard}">
                                 <StackPanel>
-                                    <TextBlock Text="MÔ HÌNH NHẬN DẠNG GIỌNG NÓI (WHISPER LOCAL)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,8"/>
-                                    <DockPanel Margin="0,0,0,12">
-                                        <TextBlock Text="Model mặc định khi chạy Bước 1:" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <ComboBox x:Name="CmbWhisperModel" Width="190" HorizontalAlignment="Left">
-                                            <ComboBoxItem Content="Base"/>
-                                            <ComboBoxItem Content="Small"/>
-                                            <ComboBoxItem Content="Medium"/>
-                                            <ComboBoxItem Content="LargeV3Turbo"/>
-                                        </ComboBox>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <TextBlock Text="WHISPER (NHẬN DẠNG THOẠI)" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" VerticalAlignment="Center"/>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <TextBlock Text="Mặc định" FontSize="11" Foreground="#8E8E9B" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <ComboBox x:Name="CmbWhisperModel" Width="150">
+                                                <ComboBoxItem Content="Base"/>
+                                                <ComboBoxItem Content="Small"/>
+                                                <ComboBoxItem Content="Medium"/>
+                                                <ComboBoxItem Content="LargeV3Turbo"/>
+                                            </ComboBox>
+                                        </StackPanel>
                                     </DockPanel>
 
                                     <ItemsControl x:Name="ListWhisperModels">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                                <Border Style="{StaticResource StatPill}" Margin="0,0,0,6" ToolTip="{Binding Description}">
                                                     <DockPanel>
                                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                            <Button Content="⬇ Tải về"
-                                                                    Tag="{Binding}"
-                                                                    Click="BtnDownloadModel_Click"
-                                                                    Visibility="{Binding DownloadButtonVisibility}"
-                                                                    Padding="10,4"/>
-                                                            <Button Content="Xóa"
-                                                                    Tag="{Binding}"
-                                                                    Click="BtnDeleteModel_Click"
-                                                                    Visibility="{Binding DeleteButtonVisibility}"
-                                                                    Background="#2B181A"
-                                                                    BorderBrush="#7F2D36"
-                                                                    Foreground="#FCA5A5"
-                                                                    Padding="10,4"/>
+                                                            <Button Content="Tải về" Tag="{Binding}" Click="BtnDownloadModel_Click" Visibility="{Binding DownloadButtonVisibility}" Padding="11,4"/>
+                                                            <Button Content="Xóa" Tag="{Binding}" Click="BtnDeleteModel_Click" Visibility="{Binding DeleteButtonVisibility}" Style="{StaticResource DangerFlatButton}" Padding="10,4"/>
                                                         </StackPanel>
                                                         <StackPanel>
                                                             <StackPanel Orientation="Horizontal">
-                                                                <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold"/>
-                                                                <TextBlock Text="{Binding SizeTag}" FontSize="11" Foreground="#8E8E9B" Margin="8,2,0,0"/>
+                                                                <TextBlock Text="{Binding DisplayName}" FontSize="12.2" FontWeight="SemiBold"/>
+                                                                <TextBlock Text="{Binding SizeTag}" FontSize="11" Foreground="#7A7A88" Margin="6,1,0,0"/>
                                                             </StackPanel>
-                                                            <TextBlock Text="{Binding Description}" FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                                            <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusBrush}"/>
+                                                            <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{Binding StatusBrush}" Margin="0,2,0,0"/>
                                                         </StackPanel>
                                                     </DockPanel>
                                                 </Border>
@@ -1012,61 +757,46 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Thẻ tách nhạc nền ONNX -->
-                            <Border Style="{StaticResource SectionCard}">
+                            <!-- Các mô hình ONNX bổ trợ (gộp 1 thẻ gọn) -->
+                            <Border Style="{StaticResource SectionCard}" Margin="0">
                                 <StackPanel>
-                                    <TextBlock Text="TÁCH NHẠC NỀN &amp; GIỮ HIỆU ỨNG SFX (ONNX CỤC BỘ)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <TextBlock Text="MÔ HÌNH BỔ TRỢ (ONNX)" FontSize="10.5" FontWeight="Bold" Foreground="#8E8E9B" Margin="0,0,0,8"/>
+
+                                    <Border Style="{StaticResource StatPill}" Margin="0,0,0,6" ToolTip="Xóa lời thoại gốc, giữ nguyên nhạc nền và tiếng động phim khi xuất video">
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                <Button x:Name="BtnDownloadVocalSep" Content="⬇ Tải về (~67 MB)" Click="BtnDownloadVocalSep_Click" Padding="10,4"/>
-                                                <Button x:Name="BtnDeleteVocalSep" Content="Xóa" Click="BtnDeleteVocalSep_Click" Visibility="Collapsed"
-                                                        Background="#2B181A" BorderBrush="#7F2D36" Foreground="#FCA5A5" Padding="10,4" Margin="6,0,0,0"/>
+                                                <Button x:Name="BtnDownloadVocalSep" Content="Tải (67 MB)" Click="BtnDownloadVocalSep_Click" Padding="11,4"/>
+                                                <Button x:Name="BtnDeleteVocalSep" Content="Xóa" Click="BtnDeleteVocalSep_Click" Visibility="Collapsed" Style="{StaticResource DangerFlatButton}" Padding="10,4" Margin="6,0,0,0"/>
                                             </StackPanel>
                                             <StackPanel>
-                                                <TextBlock Text="UVR MDX-Net · Kim_Vocal_2 (ONNX)" FontSize="12.5" FontWeight="SemiBold"/>
-                                                <TextBlock Text="Xóa sạch lời thoại gốc, giữ nguyên nhạc nền và tiếng động phim khi xuất video."
-                                                           FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                                <TextBlock x:Name="TxtVocalSepStatus" Text="• Chưa tải" FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Border>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Thẻ Phân biệt người nói & OCR phụ đề cứng -->
-                            <Border Style="{StaticResource SectionCard}">
-                                <StackPanel>
-                                    <TextBlock Text="PHÂN BIỆT NGƯỜI NÓI &amp; OCR PHỤ ĐỀ CỨNG (ONNX CỤC BỘ)" FontSize="11" FontWeight="Bold" Foreground="#E5B84B" Margin="0,0,0,10"/>
-
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
-                                        <DockPanel>
-                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                <Button x:Name="BtnDownloadDiarization" Content="⬇ Tải về (~41 MB)" Click="BtnDownloadDiarization_Click" Padding="10,4"/>
-                                                <Button x:Name="BtnDeleteDiarization" Content="Xóa" Click="BtnDeleteDiarization_Click" Visibility="Collapsed"
-                                                        Background="#2B181A" BorderBrush="#7F2D36" Foreground="#FCA5A5" Padding="10,4" Margin="6,0,0,0"/>
-                                            </StackPanel>
-                                            <StackPanel>
-                                                <TextBlock Text="Phân biệt người nói (Pyannote 3.0 + 3D-Speaker)" FontSize="12.5" FontWeight="SemiBold"/>
-                                                <TextBlock Text="Tự nhận diện từng nhân vật trong hội thoại để gán Đa giọng đọc chuẩn xác."
-                                                           FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                                <TextBlock x:Name="TxtDiarizationStatus" Text="• Chưa tải" FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="Tách nhạc nền (Kim_Vocal_2)" FontSize="12.2" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtVocalSepStatus" Text="Chưa tải" FontSize="11" Foreground="#8E8E9B" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
 
-                                    <Border Background="#141418" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <Border Style="{StaticResource StatPill}" Margin="0,0,0,6" ToolTip="Tự phân biệt từng nhân vật trong hội thoại để gán Đa giọng đọc chuẩn xác">
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                <Button x:Name="BtnDownloadOcr" Content="⬇ Tải về (~18 MB)" Click="BtnDownloadOcr_Click" Padding="10,4"/>
-                                                <Button x:Name="BtnDeleteOcr" Content="Xóa" Click="BtnDeleteOcr_Click" Visibility="Collapsed"
-                                                        Background="#2B181A" BorderBrush="#7F2D36" Foreground="#FCA5A5" Padding="10,4" Margin="6,0,0,0"/>
+                                                <Button x:Name="BtnDownloadDiarization" Content="Tải (41 MB)" Click="BtnDownloadDiarization_Click" Padding="11,4"/>
+                                                <Button x:Name="BtnDeleteDiarization" Content="Xóa" Click="BtnDeleteDiarization_Click" Visibility="Collapsed" Style="{StaticResource DangerFlatButton}" Padding="10,4" Margin="6,0,0,0"/>
                                             </StackPanel>
                                             <StackPanel>
-                                                <TextBlock Text="OCR đọc phụ đề cứng (PaddleOCR v5 Đa ngôn ngữ)" FontSize="12.5" FontWeight="SemiBold"/>
-                                                <TextBlock Text="Quét trực tiếp phụ đề in trên khung hình video (Trung, Anh, số) không cần dùng ASR."
-                                                           FontSize="11" Foreground="#A1A1AA" TextWrapping="Wrap" Margin="0,3,0,4"/>
-                                                <TextBlock x:Name="TxtOcrModelStatus" Text="• Chưa tải" FontSize="11" FontWeight="SemiBold" Foreground="#8E8E9B"/>
+                                                <TextBlock Text="Phân biệt người nói" FontSize="12.2" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtDiarizationStatus" Text="Chưa tải" FontSize="11" Foreground="#8E8E9B" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource StatPill}" ToolTip="Quét trực tiếp phụ đề cứng in trên khung hình video bằng PaddleOCR v5">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                <Button x:Name="BtnDownloadOcr" Content="Tải (18 MB)" Click="BtnDownloadOcr_Click" Padding="11,4"/>
+                                                <Button x:Name="BtnDeleteOcr" Content="Xóa" Click="BtnDeleteOcr_Click" Visibility="Collapsed" Style="{StaticResource DangerFlatButton}" Padding="10,4" Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                            <StackPanel>
+                                                <TextBlock Text="Quét Sub cứng (PaddleOCR v5)" FontSize="12.2" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="TxtOcrModelStatus" Text="Chưa tải" FontSize="11" Foreground="#8E8E9B" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
@@ -1076,16 +806,16 @@
                     </Grid>
                 </ScrollViewer>
 
-                <!-- CHÂN CỬA SỔ -->
-                <DockPanel Grid.Row="2" Margin="0,14,0,0">
+                <!-- FOOTER -->
+                <DockPanel Grid.Row="2" Margin="0,12,0,0">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Click="BtnCancel_Click" Content="Hủy" Margin="0,0,8,0" Width="86"/>
-                        <Button Click="BtnSave_Click" Content="Lưu cài đặt" Style="{StaticResource GoldPillButton}" Width="120"/>
+                        <Button Click="BtnCancel_Click" Content="Hủy" Margin="0,0,8,0" Width="84" Height="32"/>
+                        <Button Click="BtnSave_Click" Content="Lưu cài đặt" Style="{StaticResource GoldPillButton}" Width="116" Height="32"/>
                     </StackPanel>
                     <TextBlock x:Name="TxtStatusFooter"
-                               Text="Cài đặt được lưu tại %LocalAppData%\DubStudio\config.json"
+                               Text="%LocalAppData%\DubStudio\config.json"
                                FontSize="11"
-                               Foreground="#8E8E9B"
+                               Foreground="#7A7A88"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"
                                Margin="0,0,12,0"/>

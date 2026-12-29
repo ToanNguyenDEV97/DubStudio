@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using DubStudio.App.Audio;
+using DubStudio.Core.Interfaces;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
 using DubStudio.Engines.Providers;
@@ -13,6 +14,23 @@ namespace DubStudio.App.Views;
 
 public partial class VoiceLibraryWindow : Window
 {
+    public sealed class VieNeuVoiceRowVm
+    {
+        public required string Id { get; init; }
+        public required string DisplayName { get; init; }
+        public required string Gender { get; init; }
+        public required string Region { get; init; }
+        public required bool IsFavorite { get; init; }
+
+        public string RegionTag => Region;
+        public string StarIcon => IsFavorite ? "★" : "☆";
+        public Brush StarColor => IsFavorite
+            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F5D06B"))
+            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#686876"));
+        public string SubInfo =>
+            $"{(Gender == "Female" ? "♀ Nữ" : Gender == "Male" ? "♂ Nam" : "🎙 Giọng Việt")}  ·  Offline 48 kHz  ·  Mã: {Id}";
+    }
+
     public sealed class VoiceRowVm
     {
         public required VoiceCatalogItem Item { get; init; }
@@ -42,6 +60,7 @@ public partial class VoiceLibraryWindow : Window
     private readonly string _targetLang;
     private readonly EdgeNativeTtsProvider _edgePreviewTts = new();
     private readonly FlyleafAudioPlayer _previewPlayer = new();
+    private readonly List<VoiceOption> _vieNeuCatalog = new();
     private CancellationTokenSource? _previewCts;
     private string _selectedSamplePath = string.Empty;
     private bool _suppressFilter;
@@ -64,10 +83,28 @@ public partial class VoiceLibraryWindow : Window
         _config.FavoriteVoiceIds ??= new List<string>();
         _config.SavedClonedVoices ??= new List<SavedClonedVoiceProfile>();
 
+        LoadVieNeuCatalog();
+        RefreshVieNeuBanner();
+        RefreshVieNeuList(currentVoiceId);
+
         PopulateCountryFilter();
         RefreshCatalogList(currentVoiceId);
         RefreshActiveTtsEngineBanner();
         RefreshSavedClonesList();
+
+        // Tự động mở đúng Tab theo động cơ TTS đang dùng
+        bool isVieNeu = string.Equals(_config.TtsProviderType, "VieNeuSidecar", StringComparison.OrdinalIgnoreCase);
+        bool isCloned = !string.IsNullOrWhiteSpace(currentVoiceId) &&
+                        currentVoiceId.StartsWith("clone:", StringComparison.OrdinalIgnoreCase);
+
+        if (isCloned)
+            TabClonedVoices.IsChecked = true;
+        else if (isVieNeu)
+            TabVieNeuVoices.IsChecked = true;
+        else
+            TabVoicesCatalog.IsChecked = true;
+
+        ApplyActiveTabVisuals();
 
         TxtCloneTranscript.GotFocus += (_, _) =>
         {
@@ -82,6 +119,266 @@ public partial class VoiceLibraryWindow : Window
         };
     }
 
+    // =========================================================================
+    // TAB 1: 25 GIỌNG VIENEU-TTS V3 OFFLINE
+    // =========================================================================
+    private void LoadVieNeuCatalog()
+    {
+        _vieNeuCatalog.Clear();
+        var provider = new VieNeuSidecarTtsProvider(
+            _workspaceService.AppDataRoot,
+            _config.VieNeuProfile,
+            _config.VieNeuSidecarPort,
+            string.Empty,
+            string.Empty);
+
+        _vieNeuCatalog.AddRange(provider.GetAvailableVoices());
+    }
+
+    private void RefreshVieNeuBanner()
+    {
+        if (TxtVieNeuBannerStatus == null || TxtVieNeuProfileBadge == null) return;
+
+        var st = VieNeuSidecarManager.GetStatus(_workspaceService.AppDataRoot);
+        string profile = string.IsNullOrWhiteSpace(_config.VieNeuProfile) ? "v3turbo-fp32" : _config.VieNeuProfile;
+        TxtVieNeuProfileBadge.Text = profile;
+
+        if (st.IsInstalled)
+        {
+            TxtVieNeuBannerStatus.Text = st.IsRunning
+                ? $"✓ VieNeu-TTS v3 đang chạy sẵn ({_vieNeuCatalog.Count} giọng Offline · không giới hạn số đoạn)"
+                : $"✓ VieNeu-TTS v3 đã cài trên máy ({_vieNeuCatalog.Count} giọng Offline · ổn định 100%)";
+            TxtVieNeuBannerStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4ADE80"));
+        }
+        else
+        {
+            TxtVieNeuBannerStatus.Text = "⚠ Chưa cài VieNeu-TTS v3 — vào Cài đặt → tab Mô hình AI → bấm 'Cài đặt' trước khi nghe thử.";
+            TxtVieNeuBannerStatus.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F5D06B"));
+        }
+    }
+
+    private static (string Gender, string Region) ParseVieNeuMeta(string displayName)
+    {
+        string lower = (displayName ?? string.Empty).ToLowerInvariant();
+        string region = lower.Contains("bắc") ? "Miền Bắc"
+            : lower.Contains("trung") || lower.Contains("huế") ? "Miền Trung"
+            : lower.Contains("miền nam") || lower.Contains("nam bộ") || lower.Contains("sài gòn") ? "Miền Nam"
+            : "Tiếng Việt";
+
+        string withoutRegion = lower
+            .Replace("miền nam", " ")
+            .Replace("nam bộ", " ")
+            .Replace("việt nam", " ");
+
+        string gender = withoutRegion.Contains("nữ") || withoutRegion.Contains("female") ? "Female"
+            : withoutRegion.Contains("nam") || withoutRegion.Contains("male") ? "Male"
+            : "Unknown";
+
+        return (gender, region);
+    }
+
+    private void RefreshVieNeuList(string? highlightVoiceId = null)
+    {
+        if (ListVieNeuVoices == null) return;
+
+        string q = (TxtSearchVieNeu?.Text ?? string.Empty).Trim();
+        string regionTag = (CmbVieNeuRegionFilter?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "All";
+        string genderTag = (CmbVieNeuGenderFilter?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "All";
+
+        var favSet = new HashSet<string>(_config.FavoriteVoiceIds, StringComparer.OrdinalIgnoreCase);
+
+        var rows = _vieNeuCatalog
+            .Select(v =>
+            {
+                var (gender, region) = ParseVieNeuMeta(v.DisplayName);
+                return new VieNeuVoiceRowVm
+                {
+                    Id = v.Id,
+                    DisplayName = v.DisplayName,
+                    Gender = gender,
+                    Region = region,
+                    IsFavorite = favSet.Contains(v.Id)
+                };
+            })
+            .Where(r =>
+            {
+                if (regionTag == "Favorites" && !r.IsFavorite) return false;
+                if (regionTag != "All" && regionTag != "Favorites" &&
+                    !string.Equals(r.Region, regionTag, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                if (genderTag != "All" &&
+                    !string.Equals(r.Gender, genderTag, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                if (!string.IsNullOrWhiteSpace(q))
+                {
+                    return r.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                           r.Id.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                           r.Region.Contains(q, StringComparison.OrdinalIgnoreCase);
+                }
+                return true;
+            })
+            .OrderByDescending(r => r.IsFavorite)
+            .ToList();
+
+        ListVieNeuVoices.ItemsSource = rows;
+
+        string? wantId = highlightVoiceId ?? SelectedVoiceId;
+        if (!string.IsNullOrWhiteSpace(wantId))
+        {
+            var match = rows.FirstOrDefault(r => string.Equals(r.Id, wantId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                ListVieNeuVoices.SelectedItem = match;
+                ListVieNeuVoices.ScrollIntoView(match);
+            }
+        }
+
+        if (ListVieNeuVoices.SelectedItem == null && rows.Count > 0)
+            ListVieNeuVoices.SelectedIndex = 0;
+
+        if (TabVieNeuVoices?.IsChecked == true && TxtFooterStatus != null)
+            TxtFooterStatus.Text = $"•  Đang hiển thị {rows.Count}/{_vieNeuCatalog.Count} giọng VieNeu-TTS v3 Offline.";
+    }
+
+    private void VieNeuFilter_Changed(object sender, EventArgs e)
+    {
+        if (_suppressFilter || !IsLoaded) return;
+        RefreshVieNeuList();
+    }
+
+    private void BtnToggleFavoriteVieNeu_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is not VieNeuVoiceRowVm vm) return;
+
+        var existing = _config.FavoriteVoiceIds.FirstOrDefault(x => string.Equals(x, vm.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+            _config.FavoriteVoiceIds.Remove(existing);
+        else
+            _config.FavoriteVoiceIds.Add(vm.Id);
+
+        _workspaceService.SaveConfig(_config);
+        RefreshVieNeuList(vm.Id);
+    }
+
+    private async void BtnPreviewVieNeuVoice_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is not VieNeuVoiceRowVm vm) return;
+
+        var status = VieNeuSidecarManager.GetStatus(_workspaceService.AppDataRoot);
+        if (!status.IsInstalled)
+        {
+            MessageBox.Show(
+                "Chưa cài đặt VieNeu-TTS v3 Offline trên máy.\n\nHãy vào Cài đặt (⚙) → tab Mô hình AI → bấm 'Cài đặt' ở mục VieNeu-TTS v3 trước.",
+                "Chưa cài VieNeu-TTS v3",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        try { _previewCts?.Cancel(); _previewCts?.Dispose(); } catch { }
+        _previewPlayer.Stop();
+
+        _previewCts = new CancellationTokenSource();
+        var ct = _previewCts.Token;
+
+        var cacheDir = Path.Combine(_workspaceService.AppDataRoot, "cache", "voice_previews");
+        Directory.CreateDirectory(cacheDir);
+
+        string safeId = vm.Id;
+        foreach (var ch in Path.GetInvalidFileNameChars().Concat(new[] { '#', ':', '/', '\\', ' ' }))
+            safeId = safeId.Replace(ch, '_');
+
+        string samplePath = Path.Combine(cacheDir, $"vieneu_{safeId}_v1.wav");
+
+        var btn = sender as Button;
+        if (btn != null) { btn.Content = "⏳..."; btn.IsEnabled = false; }
+
+        try
+        {
+            if (!File.Exists(samplePath) || new FileInfo(samplePath).Length < 512)
+            {
+                TxtFooterStatus.Text = $"⏳ Đang tạo mẫu giọng '{vm.DisplayName}' (lần đầu khởi động VieNeu mất vài giây)...";
+
+                // Truyền refAudio rỗng để luôn đọc đúng giọng dựng sẵn, không bị giọng Clone đè lên
+                var provider = new VieNeuSidecarTtsProvider(
+                    _workspaceService.AppDataRoot,
+                    _config.VieNeuProfile,
+                    _config.VieNeuSidecarPort,
+                    string.Empty,
+                    string.Empty);
+
+                const string sample = "Xin chào các bạn, đây là giọng thuyết minh tiếng Việt chạy hoàn toàn offline bằng VieNeu v3 trên DubStudio.";
+                await provider.SynthesizeToFileAsync(sample, vm.Id, samplePath, ct);
+            }
+
+            if (!ct.IsCancellationRequested && File.Exists(samplePath))
+            {
+                _previewPlayer.PlayFile(samplePath, volume: 1.0);
+                RefreshVieNeuBanner();
+                TxtFooterStatus.Text = $"🔊 Đang phát mẫu VieNeu-TTS v3: {vm.DisplayName}";
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            TxtFooterStatus.Text = $"⚠ Lỗi nghe thử VieNeu: {ex.Message}";
+        }
+        finally
+        {
+            if (btn != null) { btn.Content = "▶ Nghe mẫu"; btn.IsEnabled = true; }
+        }
+    }
+
+    private void BtnQuickPickVieNeuVoice_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is not VieNeuVoiceRowVm vm) return;
+        CommitVieNeuSelection(vm.Id);
+    }
+
+    private void ListVieNeuVoices_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ListVieNeuVoices.SelectedItem is VieNeuVoiceRowVm vm)
+            CommitVieNeuSelection(vm.Id);
+    }
+
+    private void CommitVieNeuSelection(string voiceId)
+    {
+        _previewPlayer.Stop();
+        bool changed = false;
+
+        if (!string.Equals(_config.TtsProviderType, "VieNeuSidecar", StringComparison.OrdinalIgnoreCase))
+        {
+            _config.TtsProviderType = "VieNeuSidecar";
+            changed = true;
+        }
+
+        // Xóa tệp giọng mẫu clone nếu trước đó có bật Clone, để VieNeu đọc đúng giọng dựng sẵn vừa chọn
+        if (!string.IsNullOrWhiteSpace(_config.LocalTtsRefAudioPath) || !string.IsNullOrWhiteSpace(_config.LocalTtsRefText))
+        {
+            _config.LocalTtsRefAudioPath = string.Empty;
+            _config.LocalTtsRefText = string.Empty;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            _workspaceService.SaveConfig(_config);
+            TtsConfigChanged = true;
+        }
+
+        SelectedVoiceId = voiceId;
+        DialogResult = true;
+        Close();
+    }
+
+    // =========================================================================
+    // TAB 2: KHO 370+ GIỌNG EDGE NEURAL ONLINE
+    // =========================================================================
     private void PopulateCountryFilter()
     {
         _suppressFilter = true;
@@ -147,7 +444,6 @@ public partial class VoiceLibraryWindow : Window
                 v.StyleTag.Contains(q, StringComparison.OrdinalIgnoreCase));
         }
 
-        // Đưa Giọng yêu thích ⭐ và Ngôn ngữ đích hiện tại của dự án lên đầu tiên
         var rows = query
             .OrderByDescending(v => favSet.Contains(v.Id))
             .ThenByDescending(v => string.Equals(v.LanguageCode, _targetLang, StringComparison.OrdinalIgnoreCase))
@@ -174,8 +470,8 @@ public partial class VoiceLibraryWindow : Window
         if (ListCatalogVoices.SelectedItem == null && rows.Count > 0)
             ListCatalogVoices.SelectedIndex = 0;
 
-        if (TxtFooterStatus != null)
-            TxtFooterStatus.Text = $"•  Đang hiển thị {rows.Count} giọng phù hợp (⭐ Đã ghim {_config.FavoriteVoiceIds.Count} giọng yêu thích).";
+        if (TabVoicesCatalog?.IsChecked == true && TxtFooterStatus != null)
+            TxtFooterStatus.Text = $"•  Đang hiển thị {rows.Count} giọng Edge Online (⭐ Đã ghim {_config.FavoriteVoiceIds.Count}).";
     }
 
     private void VoiceFilter_Changed(object sender, EventArgs e)
@@ -186,11 +482,36 @@ public partial class VoiceLibraryWindow : Window
 
     private void VoiceTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded || PanelCatalogTab == null || PanelClonedTab == null) return;
-        bool showCatalog = TabVoicesCatalog.IsChecked == true;
+        if (!IsLoaded) return;
+        ApplyActiveTabVisuals();
+    }
+
+    private void ApplyActiveTabVisuals()
+    {
+        if (PanelVieNeuTab == null || PanelCatalogTab == null || PanelClonedTab == null) return;
+
+        bool showVieNeu = TabVieNeuVoices?.IsChecked == true;
+        bool showCatalog = TabVoicesCatalog?.IsChecked == true;
+        bool showCloned = TabClonedVoices?.IsChecked == true;
+
+        PanelVieNeuTab.Visibility = showVieNeu ? Visibility.Visible : Visibility.Collapsed;
         PanelCatalogTab.Visibility = showCatalog ? Visibility.Visible : Visibility.Collapsed;
-        PanelClonedTab.Visibility = showCatalog ? Visibility.Collapsed : Visibility.Visible;
-        BtnConfirmVoice.Visibility = showCatalog ? Visibility.Visible : Visibility.Collapsed;
+        PanelClonedTab.Visibility = showCloned ? Visibility.Visible : Visibility.Collapsed;
+        BtnConfirmVoice.Visibility = (showVieNeu || showCatalog) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (showVieNeu)
+        {
+            RefreshVieNeuBanner();
+            RefreshVieNeuList();
+        }
+        else if (showCatalog)
+        {
+            RefreshCatalogList();
+        }
+        else
+        {
+            RefreshActiveTtsEngineBanner();
+        }
     }
 
     private void BtnToggleFavoriteVoice_Click(object sender, RoutedEventArgs e)
@@ -222,7 +543,7 @@ public partial class VoiceLibraryWindow : Window
         "th" => "สวัสดีทุกคน ยินดีต้อนรับสู่ช่องรีวิวภาพยนตร์ของเราในวันนี้",
         "id" => "Halo semuanya, selamat datang kembali di ulasan film seru hari ini.",
         "ms" => "Hai semua, selamat kembali ke ulasan filem menarik hari ini.",
-        "fil" => " Kumusta sa lahat, narito ang pinakamagandang bahagi ng kwento ngayon.",
+        "fil" => "Kumusta sa lahat, narito ang pinakamagandang bahagi ng kwento ngayon.",
         "es" => "Hola a todos, nadie esperaba lo que sucedió justo después de este momento.",
         "pt" => "Olá a todos, bem-vindos a mais um resumo de filme incrível no canal.",
         "fr" => "Bonjour à tous, personne ne s'attendait à ce retournement de situation.",
@@ -294,6 +615,12 @@ public partial class VoiceLibraryWindow : Window
 
     private void BtnConfirmVoice_Click(object sender, RoutedEventArgs e)
     {
+        if (TabVieNeuVoices?.IsChecked == true && ListVieNeuVoices.SelectedItem is VieNeuVoiceRowVm vn)
+        {
+            CommitVieNeuSelection(vn.Id);
+            return;
+        }
+
         if (ListCatalogVoices.SelectedItem is VoiceRowVm vm)
             CommitEdgeCatalogSelection(vm.Id);
     }
@@ -314,16 +641,16 @@ public partial class VoiceLibraryWindow : Window
     }
 
     // =========================================================================
-    // TAB 2: PRESET CLOUD TTS & THƯ VIỆN GIỌNG CLONE CỦA KÊNH
+    // TAB 3: PRESET CLOUD TTS & THƯ VIỆN GIỌNG CLONE CỦA KÊNH
     // =========================================================================
     private void RefreshActiveTtsEngineBanner()
     {
         if (TxtActiveTtsEngineInfo == null) return;
         TxtActiveTtsEngineInfo.Text = (_config.TtsProviderType ?? "EdgeCli") switch
         {
-            "VieNeuSidecar" => $"VieNeu-TTS v3 Offline ({_config.VieNeuProfile}) {(string.IsNullOrWhiteSpace(_config.LocalTtsRefAudioPath) ? "" : $"· Đang Clone: {Path.GetFileName(_config.LocalTtsRefAudioPath)}")}",
+            "VieNeuSidecar" => $"VieNeu-TTS v3 Offline ({_config.VieNeuProfile}){(string.IsNullOrWhiteSpace(_config.LocalTtsRefAudioPath) ? "" : $" · Đang Clone: {Path.GetFileName(_config.LocalTtsRefAudioPath)}")}",
             "LocalHttp" => $"Cloud / Local API ({_config.LocalTtsProtocol} · {_config.LocalTtsEndpoint})",
-            _ => $"Kho 370+ Giọng Edge Neural Đa Quốc Gia (Miễn phí 0đ)"
+            _ => "Kho 370+ Giọng Edge Neural Đa Quốc Gia (Online)"
         };
     }
 
@@ -334,6 +661,18 @@ public partial class VoiceLibraryWindow : Window
         ListSavedClones.ItemsSource = _config.SavedClonedVoices
             .Select(p => new CloneProfileRowVm { Profile = p })
             .ToList();
+    }
+
+    private void BtnSwitchToVieNeu_Click(object sender, RoutedEventArgs e)
+    {
+        _config.TtsProviderType = "VieNeuSidecar";
+        _config.LocalTtsRefAudioPath = string.Empty;
+        _config.LocalTtsRefText = string.Empty;
+        _workspaceService.SaveConfig(_config);
+        TtsConfigChanged = true;
+        RefreshActiveTtsEngineBanner();
+        TabVieNeuVoices.IsChecked = true;
+        TxtFooterStatus.Text = "✓ Đã chuyển sang VieNeu-TTS v3 Offline (25 giọng tiếng Việt).";
     }
 
     private void BtnPresetOpenAiTts_Click(object sender, RoutedEventArgs e)
@@ -356,9 +695,9 @@ public partial class VoiceLibraryWindow : Window
         RefreshActiveTtsEngineBanner();
 
         MessageBox.Show(
-            "Đã chuyển sang preset OpenAI Cloud Audio TTS (danh sách giọng Alloy, Onyx, Nova, Shimmer, Echo, Fable đã sẵn sàng ở Bước 3)!\n\n" +
+            "Đã chuyển sang preset OpenAI Cloud Audio TTS (Alloy, Onyx, Nova, Shimmer, Echo, Fable)!\n\n" +
             (string.IsNullOrWhiteSpace(_config.LocalTtsApiKey)
-                ? "Lưu ý: Hãy mở Cài đặt AI → tab Giọng đọc (TTS) để dán OpenAI API Key (sk-...) trước khi chạy."
+                ? "Lưu ý: Hãy mở Cài đặt → tab Chung → Nguồn giọng đọc để dán OpenAI API Key (sk-...) trước khi chạy."
                 : "Đã tự động lấy sẵn OpenAI API Key từ hồ sơ của bạn."),
             "Đã kích hoạt OpenAI Audio TTS",
             MessageBoxButton.OK,
@@ -375,7 +714,7 @@ public partial class VoiceLibraryWindow : Window
         TtsConfigChanged = true;
         RefreshActiveTtsEngineBanner();
         TabVoicesCatalog.IsChecked = true;
-        TxtFooterStatus.Text = "✓ Đã chuyển về Kho 370+ Giọng Edge Neural Miễn phí.";
+        TxtFooterStatus.Text = "✓ Đã chuyển về Kho 370+ Giọng Edge Neural Online.";
     }
 
     private void BtnBrowseCloneSample_Click(object sender, RoutedEventArgs e)
@@ -405,7 +744,7 @@ public partial class VoiceLibraryWindow : Window
             if (!string.IsNullOrWhiteSpace(micDlg.RecordedScriptText))
                 TxtCloneTranscript.Text = micDlg.RecordedScriptText;
 
-            TxtFooterStatus.Text = $"✓ Đã thu xong mẫu giọng Clone ({micDlg.RecordedDurationSec:0.1}s)! Bấm '➕ Lưu vào Thư viện Clone' để lưu.";
+            TxtFooterStatus.Text = $"✓ Đã thu xong mẫu giọng Clone ({micDlg.RecordedDurationSec:0.1}s)! Bấm '➕ Lưu Clone' để lưu.";
         }
     }
 
@@ -443,7 +782,7 @@ public partial class VoiceLibraryWindow : Window
 
         if (string.IsNullOrWhiteSpace(_selectedSamplePath) || !File.Exists(_selectedSamplePath))
         {
-            MessageBox.Show("Hãy chọn tệp âm thanh mẫu (.wav/.mp3) hoặc bấm '🎙 Thu mẫu 8s bằng Mic' trước khi lưu.", "Thiếu âm thanh mẫu", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Hãy chọn tệp âm thanh mẫu (.wav/.mp3) hoặc bấm '🎙 Thu Mic 8s' trước khi lưu.", "Thiếu âm thanh mẫu", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -469,7 +808,7 @@ public partial class VoiceLibraryWindow : Window
         TtsConfigChanged = true;
         RefreshSavedClonesList();
 
-        TxtFooterStatus.Text = $"✓ Đã lưu hồ sơ '{name}' vào Thư viện Giọng Clone của kênh! Bấm '✓ Kích hoạt' để dùng ngay.";
+        TxtFooterStatus.Text = $"✓ Đã lưu hồ sơ '{name}' vào Thư viện Clone! Bấm '✓ Kích hoạt' để dùng ngay.";
     }
 
     private void BtnPreviewCloneSample_Click(object sender, RoutedEventArgs e)

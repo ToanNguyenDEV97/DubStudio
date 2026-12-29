@@ -414,6 +414,150 @@ public class DubbingPipeline
         SaveProjectSafe(project);
         progress?.Report($"Hoàn tất dịch & lưu {Math.Max(savedCount, map.Count)}/{targets.Count} câu.");
     }
+        /// <summary>
+    /// Quét nhanh các câu dịch có dấu hiệu bất thường để ưu tiên đưa vào Vòng 2 rà soát AI.
+    /// </summary>
+    public static List<SegmentItem> FindSuspiciousTranslatedSegments(ProjectData project, string? combinedContext = null)
+    {
+        var result = new List<SegmentItem>();
+        var segs = project.Segments;
+        if (segs.Count == 0) return result;
+
+        string targetLang = string.IsNullOrWhiteSpace(project.TargetLang) ? "vi" : project.TargetLang;
+        string genreHint = StoryBibleHelper.DetectGenreHint(segs, combinedContext ?? project.ContextNote);
+        bool isHistoricalVi = genreHint == "Historical" &&
+                              string.Equals(targetLang, "vi", StringComparison.OrdinalIgnoreCase);
+
+        for (int i = 0; i < segs.Count; i++)
+        {
+            var s = segs[i];
+            if (string.IsNullOrWhiteSpace(s.OriginalText) || string.IsNullOrWhiteSpace(s.TranslatedText))
+                continue;
+
+            string orig = s.OriginalText.Trim();
+            string trans = s.TranslatedText.Trim();
+            bool suspicious = false;
+
+            // 1. Còn sót chữ Hán / Nhật / Hàn
+            if (ResidualForeignScriptDetector.HasResidualCjk(trans, targetLang))
+                suspicious = true;
+
+            // 2. Chép nguyên văn bản gốc (chưa dịch)
+            if (!suspicious && orig.Length >= 8 && string.Equals(orig, trans, StringComparison.OrdinalIgnoreCase))
+                suspicious = true;
+
+            // 3. Lặp y hệt bản dịch của câu ngay trước đó dù câu gốc khác nhau
+            if (!suspicious && i > 0)
+            {
+                var prev = segs[i - 1];
+                if (!string.IsNullOrWhiteSpace(prev.TranslatedText) &&
+                    string.Equals(trans, prev.TranslatedText.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(orig, (prev.OriginalText ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    suspicious = true;
+                }
+            }
+
+            // 4. Lọt đại từ hiện đại ("bạn", "tôi") trong bối cảnh Cổ trang / Tiên hiệp
+            if (!suspicious && isHistoricalVi)
+            {
+                string padded = $" {trans.ToLowerInvariant()} ";
+                if (padded.Contains(" bạn ") || padded.Contains(" tôi ") || padded.Contains(" các bạn "))
+                    suspicious = true;
+            }
+
+            // 5. Độ dài dịch quá cụt hoặc quá phồng so với câu gốc (khi câu gốc đủ dài)
+            if (!suspicious && orig.Length >= 10)
+            {
+                int transWords = trans.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                if (transWords <= 1 && orig.Length >= 14)
+                    suspicious = true;
+            }
+
+            if (suspicious)
+                result.Add(s);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Vòng 2: Gọi AI rà soát & hiệu đính lại bản dịch nháp dựa trên câu gốc + Hồ sơ phim.
+    /// Trả về (Số câu đã sửa, Tổng số câu đã kiểm tra).
+    /// </summary>
+    public async Task<(int UpdatedCount, int CheckedCount)> ProofreadTranslationAsync(
+        ProjectData project,
+        bool onlySuspicious = false,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (project.Segments.Count == 0)
+            throw new InvalidOperationException("Chưa có phụ đề để rà soát.");
+
+        if (_translator is not OpenAiCompatibleTranslator && _translator is not GeminiContextTranslator)
+            throw new InvalidOperationException(
+                "Nguồn dịch hiện tại (Dịch miễn phí) không hỗ trợ Rà soát ngữ cảnh Vòng 2. Hãy chọn Gemini, DeepSeek, OpenRouter, Groq hoặc Ollama.");
+
+        var combinedContext = BuildCombinedContext(project);
+        var targets = onlySuspicious
+            ? FindSuspiciousTranslatedSegments(project, combinedContext)
+            : project.Segments
+                .Where(s => !string.IsNullOrWhiteSpace(s.OriginalText) && !string.IsNullOrWhiteSpace(s.TranslatedText))
+                .ToList();
+
+        if (targets.Count == 0)
+        {
+            progress?.Report(onlySuspicious
+                ? "Không phát hiện câu dịch nào có dấu hiệu bất thường."
+                : "Chưa có câu nào được dịch để rà soát.");
+            return (0, 0);
+        }
+
+        if (_translator is OpenAiCompatibleTranslator oaiPr &&
+            oaiPr.IsLocalOllamaEndpoint &&
+            OllamaLocalManager.IsInstalled)
+        {
+            await OllamaLocalManager.EnsureServerRunningAsync(progress, ct);
+        }
+
+        var segById = targets.ToDictionary(s => s.Id);
+        int updatedCount = 0;
+
+        void ApplyBatch(IReadOnlyDictionary<int, string> batchMap)
+        {
+            foreach (var kv in batchMap)
+            {
+                if (!segById.TryGetValue(kv.Key, out var seg)) continue;
+                string newText = (kv.Value ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(newText)) continue;
+
+                if (!string.Equals(newText, seg.TranslatedText?.Trim(), StringComparison.Ordinal))
+                {
+                    seg.TranslatedText = newText;
+                    seg.TtsCacheHash = string.Empty;
+                    seg.Status = "translated"; // Đánh dấu để "Tạo tiếng thiếu" đọc lại đúng những câu vừa chỉnh
+                    updatedCount++;
+                }
+            }
+            SaveProjectSafe(project);
+        }
+
+        if (_translator is OpenAiCompatibleTranslator oai)
+        {
+            await oai.ProofreadSegmentsAsync(
+                project.Segments, targets, combinedContext, progress, ct, ApplyBatch, project.TargetLang);
+        }
+        else if (_translator is GeminiContextTranslator gem)
+        {
+            await gem.ProofreadSegmentsAsync(
+                project.Segments, targets, combinedContext, progress, ct, ApplyBatch, project.TargetLang);
+        }
+
+        SaveProjectSafe(project);
+        progress?.Report($"Hoàn tất rà soát {targets.Count} câu — đã hiệu đính {updatedCount} câu mượt và chuẩn hơn.");
+        return (updatedCount, targets.Count);
+    }
+
 
     public static string ComputeTtsCacheHash(string spokenText, string voiceId, double maxSafeSpeed, double slotDuration)
     {
@@ -455,12 +599,36 @@ public class DubbingPipeline
         var finalWav = Path.Combine(ttsDir, $"seg_{seg.Id:D4}.wav");
 
         var rawVoice = (string.IsNullOrWhiteSpace(seg.VoiceId) ||
-                        (forceRegenerate && string.Equals(seg.VoiceId, "mic_recorded", StringComparison.OrdinalIgnoreCase)))
+                (forceRegenerate && string.Equals(seg.VoiceId, "mic_recorded", StringComparison.OrdinalIgnoreCase)))
             ? project.DefaultVoice
             : seg.VoiceId;
-        var voiceId = _ttsProvider is EdgeNativeTtsProvider
-            ? SpeakerVoiceAssigner.ResolveDefaultVoiceForLanguage(rawVoice, _ttsProvider.GetAvailableVoices(), project.TargetLang)
-            : rawVoice;
+
+        string voiceId;
+        if (_ttsProvider is EdgeNativeTtsProvider)
+        {
+            voiceId = SpeakerVoiceAssigner.ResolveDefaultVoiceForLanguage(
+                rawVoice, _ttsProvider.GetAvailableVoices(), project.TargetLang);
+        }
+        else if (_ttsProvider is VieNeuSidecarTtsProvider)
+        {
+            var available = _ttsProvider.GetAvailableVoices();
+            bool validVieNeu = available.Any(v => string.Equals(v.Id, rawVoice, StringComparison.OrdinalIgnoreCase));
+            if (validVieNeu)
+            {
+                voiceId = rawVoice;
+            }
+            else
+            {
+                bool defaultIsValid = available.Any(v => string.Equals(v.Id, project.DefaultVoice, StringComparison.OrdinalIgnoreCase));
+                voiceId = defaultIsValid
+                    ? project.DefaultVoice
+                    : (available.FirstOrDefault()?.Id ?? "Phạm Tuyên");
+            }
+        }
+        else
+        {
+            voiceId = rawVoice;
+        }
         seg.VoiceId = voiceId;
 
         var spokenText = PronunciationProcessor.Apply(seg.TranslatedText, BuildMergedPronunciationDict(project));

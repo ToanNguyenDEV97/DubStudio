@@ -186,8 +186,31 @@ public static class StoryBibleHelper
         2. KHỚP KHẨU HÌNH & THỜI LƯỢNG ĐỌC (target_units tính bằng {spec.UnitNameVi}): Mỗi câu có ngân sách độ dài dựa trên thời lượng slot và khoảng nghỉ sau câu (gap_after_sec). Hãy diễn đạt gọn gàng, súc tích để số {spec.UnitNameVi} thực tế XẤP XỈ HOẶC NHỎ HƠN target_units (tuyệt đối không tự bịa kéo dài câu cảm thán ngắn 1-2 từ thành câu 6-7 chữ; khi gap_after_sec < 0.25s bắt buộc viết thật gọn để giọng đọc không bị tua nhanh).
         3. TỐI ƯU CHO GIỌNG ĐỌC AI (TTS): Không dùng dấu ngoặc kép, không dùng dấu gạch ngang giữa câu, không chèn chú thích trong ngoặc đơn; dùng dấu phẩy ngắt nhịp tự nhiên.{noResidualCjkRule}
         4. Xác định giới tính nhân vật nói câu đó từ Hồ sơ phim hoặc ngữ cảnh và điền trường "gender": "M" (Nam) hoặc "F" (Nữ).
-        5. BẮT BUỘC trả về ĐẦY ĐỦ 100% mọi id trong danh sách cần dịch (không gộp id, không bỏ sót id, không dịch lại phần prev_context hay upcoming_preview). Chỉ trả về đúng 1 JSON object hợp lệ:
+        5. XỬ LÝ LỖI NHẬN DẠNG (ASR/OCR): Dữ liệu gốc có thể bị Whisper nghe nhầm từ đồng âm hoặc bị ngắt nửa câu sang dòng kế tiếp. Hãy đọc liền mạch câu trước và upcoming_preview để suy ra đúng nghĩa gốc theo bối cảnh phim (đặc biệt tên nhân vật và thuật ngữ) thay vì dịch sát từng chữ bị lỗi.
+        6. BẮT BUỘC trả về ĐẦY ĐỦ 100% mọi id trong danh sách cần dịch (không gộp id, không bỏ sót id, không dịch lại phần prev_context hay upcoming_preview). Chỉ trả về đúng 1 JSON object hợp lệ:
         {"{"}"items":[{"{"}"id":1,"translated_text":"Lời thoại lồng tiếng tự nhiên","gender":"M"{"}"}]{"}"}
         """;
     }
+    public static string BuildProofreadSystemPrompt(
+        LanguageSpeechSpec spec,
+        string? contextNote,
+        string genreHint)
+    {
+        string genreCheck = genreHint == "Historical"
+            ? " Kiểm tra gắt gao xưng hô cổ trang (tuyệt đối sửa ngay mọi chỗ còn sót 'bạn - tôi', từ vựng hiện đại lạc tông)."
+            : " Kiểm tra tính nhất quán đại từ xưng hô giữa các nhân vật theo Hồ sơ phim.";
+
+        return $"""
+        Bạn là Trưởng ban Biên tập hậu kỳ lồng tiếng phim sang {spec.DisplayNameVi}.
+        Nhiệm vụ của bạn là RÀ SOÁT và HIỆU ĐÍNH lại bản dịch nháp (current_translated) dựa trên lời thoại gốc (original_text), Hồ sơ phim và mạch thoại liền kề.
+        Quy tắc hiệu đính bắt buộc:
+        1. Đối chiếu original_text với current_translated: phát hiện và sửa triệt để các câu dịch sai nghĩa, hiểu nhầm thành ngữ, sót chữ ngoại ngữ, câu bị dịch máy móc word-by-word hoặc bị ngắt ý cụt ngủn.{genreCheck}
+        2. Chuẩn hóa văn nói lồng tiếng tự nhiên, giàu cảm xúc, trôi chảy khi đọc bằng giọng AI (không dấu ngoặc kép, không gạch ngang giữa câu, không chú thích trong ngoặc đơn).
+        3. Đảm bảo độ dài câu sau khi sửa vẫn gọn gàng xấp xỉ hoặc nhỏ hơn target_units ({spec.UnitNameVi}).
+        4. Câu nào đã chính xác và tự nhiên thì giữ nguyên nội dung, KHÔNG tự ý bịa thêm thông tin không có trong bản gốc.
+        5. CHỈ trả về đúng 1 JSON object hợp lệ chứa ĐẦY ĐỦ các id đầu vào:
+        {"{"}"items":[{"{"}"id":1,"translated_text":"Bản đã hiệu đính"{"}"}]{"}"}
+        """;
+    }
+
 }

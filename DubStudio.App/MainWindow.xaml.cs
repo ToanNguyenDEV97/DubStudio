@@ -82,6 +82,8 @@ public partial class MainWindow : Window
     private bool _syncingInspectorOverlay;
     private bool _inspectorOverlayPushedUndo;
     private bool _syncingWorkMode;
+    private bool _syncingRightTab;
+
     private double _savedDubModeOrigVol = 0.20;
     private CancellationTokenSource? _activeTaskCts;
     private static readonly Regex ProgressPercentRegex = new(@"(?<!\d)(\d{1,3}(?:\.\d+)?)\s*%", RegexOptions.Compiled);
@@ -496,6 +498,8 @@ public partial class MainWindow : Window
         BtnStep3Run.IsEnabled = !busy && _currentProject != null;
         BtnTranslateMissing.IsEnabled = !busy && _currentProject != null;
         BtnAudioMissing.IsEnabled = !busy && _currentProject != null;
+        if (BtnProofreadSub != null)
+            BtnProofreadSub.IsEnabled = !busy && _currentProject != null && _currentProject.Segments.Count > 0;
         BtnShortenOverflows.IsEnabled = !busy && _currentProject != null &&
             _currentProject.Segments.Any(s => s.Status == "overflow");
         BtnBatchQueue.IsEnabled = !busy;
@@ -568,37 +572,82 @@ public partial class MainWindow : Window
                 }
             }
         });
-
     private void RefreshAllCounters()
     {
         if (!IsLoaded) return;
 
         bool hasVideo = _currentProject != null;
+        bool isSubOnly = _currentProject?.IsAiSubtitlesOnly == true || RadModeAiSubtitles?.IsChecked == true;
+
         BtnRunAuto.IsEnabled = !_isBusy && hasVideo;
         BtnStep1Run.IsEnabled = !_isBusy && hasVideo;
         BtnStep2Run.IsEnabled = !_isBusy && hasVideo;
         BtnStep3Run.IsEnabled = !_isBusy && hasVideo;
         BtnTranslateMissing.IsEnabled = !_isBusy && hasVideo;
         BtnAudioMissing.IsEnabled = !_isBusy && hasVideo;
+        if (BtnProofreadSub != null)
+            BtnProofreadSub.IsEnabled = !_isBusy && hasVideo && _currentProject!.Segments.Count > 0;
 
         int total = _currentProject?.Segments.Count ?? 0;
         int untranslated = _currentProject?.Segments.Count(s => string.IsNullOrWhiteSpace(s.TranslatedText)) ?? 0;
-        int attention = _currentProject?.Segments.Count(s => s.Status == "overflow") ?? 0;
-        int missingAudio = _currentProject?.Segments.Count(s =>
-            string.IsNullOrWhiteSpace(s.AudioFile) ||
-            (_currentProject != null && !File.Exists(Path.Combine(_currentProject.WorkspaceDir, s.AudioFile)))) ?? 0;
+        int attention = isSubOnly
+            ? 0
+            : (_currentProject?.Segments.Count(s => s.Status == "overflow") ?? 0);
+        int missingAudio = isSubOnly
+            ? 0
+            : (_currentProject?.Segments.Count(s =>
+                string.IsNullOrWhiteSpace(s.AudioFile) ||
+                (_currentProject != null && !File.Exists(Path.Combine(_currentProject.WorkspaceDir, s.AudioFile)))) ?? 0);
 
-        TxtSearchPlaceholder.Text = $"Tìm trong {total} câu...";
+        TxtSearchPlaceholder.Text = total > 0 ? $"Tìm trong {total} câu..." : "Tìm phụ đề...";
         TxtSearchPlaceholder.Visibility = string.IsNullOrEmpty(TxtSearchSub.Text) ? Visibility.Visible : Visibility.Collapsed;
 
-        ChipUntranslated.Content = $"Chưa dịch {untranslated}";
-        ChipAttention.Content = $"Cần chú ý {attention}";
-        ChipMissingAudio.Content = $"Thiếu audio {missingAudio}";
+        // Chip lọc thông minh: chỉ hiện các chip có số lỗi > 0, sạch lỗi thì ẩn cả thanh
+        bool showUntrans = total > 0 && untranslated > 0;
+        bool showAtt = total > 0 && attention > 0;
+        bool showMissAudio = total > 0 && missingAudio > 0;
+        bool hasAnyIssue = showUntrans || showAtt || showMissAudio;
+
+        if (PanelSubtitleFilterChips != null)
+            PanelSubtitleFilterChips.Visibility = hasAnyIssue ? Visibility.Visible : Visibility.Collapsed;
+
+        ChipAll.Content = $"Tất cả ({total})";
+        ChipUntranslated.Visibility = showUntrans ? Visibility.Visible : Visibility.Collapsed;
+        ChipUntranslated.Content = $"Chưa dịch ({untranslated})";
+
+        ChipAttention.Visibility = showAtt ? Visibility.Visible : Visibility.Collapsed;
+        ChipAttention.Content = $"Câu dài ({attention})";
+
+        ChipMissingAudio.Content = $"Thiếu tiếng ({missingAudio})";
+
+        // Nếu chip đang lọc vừa về 0 -> tự trả về "Tất cả" để danh sách không bị trắng
+        bool activeChipHidden =
+            (ChipUntranslated.IsChecked == true && !showUntrans) ||
+            (ChipAttention.IsChecked == true && !showAtt) ||
+            (ChipMissingAudio.IsChecked == true && !showMissAudio);
+        if (activeChipHidden)
+        {
+            ChipAll.IsChecked = true;
+            ApplyFilterToList();
+        }
+
+        // Cụm 3 nút sửa lỗi ở đáy: tự ẩn hoàn toàn khi mọi câu đã sạch lỗi
         TxtMissingTransCount.Text = untranslated.ToString();
         TxtMissingAudioCount.Text = missingAudio.ToString();
         TxtOverflowCount.Text = attention.ToString();
-        BtnShortenOverflows.IsEnabled = !_isBusy && hasVideo && attention > 0;
-        BtnShortenOverflows.Opacity = attention > 0 ? 1.0 : 0.62;
+
+        BtnTranslateMissing.Visibility = showUntrans ? Visibility.Visible : Visibility.Collapsed;
+        BtnShortenOverflows.IsEnabled = !_isBusy && hasVideo && showAtt;
+
+        if (RowRepairMissingButtons != null)
+        {
+            RowRepairMissingButtons.Visibility = (showUntrans || showMissAudio) ? Visibility.Visible : Visibility.Collapsed;
+            RowRepairMissingButtons.Columns = (showUntrans && showMissAudio) ? 2 : 1;
+            RowRepairMissingButtons.Margin = showAtt ? new Thickness(0, 0, 0, 5) : new Thickness(0);
+        }
+
+        if (PanelSubtitleRepairFooter != null)
+            PanelSubtitleRepairFooter.Visibility = hasAnyIssue ? Visibility.Visible : Visibility.Collapsed;
 
         TxtStep1Status.Text = total == 0 ? "Chưa có phụ đề" : $"Đã tách {total} câu ({_currentProject?.SourceLang ?? "auto"})";
         TxtStep2Status.Text = total == 0 ? "Chờ phụ đề" : $"Đã dịch {total - untranslated}/{total} câu";
@@ -695,13 +744,6 @@ public partial class MainWindow : Window
         CardStep3Dubbing.Visibility = isSubOnly ? Visibility.Collapsed : Visibility.Visible;
         if (TxtBtnRunAuto != null)
             TxtBtnRunAuto.Text = isSubOnly ? "Tạo phụ đề" : "Bắt đầu xử lý";
-
-        if (ChipMissingAudio != null)
-            ChipMissingAudio.Visibility = isSubOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (BtnAudioMissing != null)
-            BtnAudioMissing.Visibility = isSubOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (BtnShortenOverflows != null)
-            BtnShortenOverflows.Visibility = isSubOnly ? Visibility.Collapsed : Visibility.Visible;
 
         if (isSubOnly)
         {
@@ -1172,6 +1214,90 @@ public partial class MainWindow : Window
             RefreshAllCounters();
         }
     }
+    private void BtnProofreadSub_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _currentProject == null || _currentProject.Segments.Count == 0)
+        {
+            MessageBox.Show("Cần có phụ đề đã dịch trước khi chạy Rà soát AI (Vòng 2).", "Chưa có phụ đề", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        int suspiciousCount = DubbingPipeline.FindSuspiciousTranslatedSegments(_currentProject, TxtContextNote.Text).Count;
+
+        var menu = new ContextMenu
+        {
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1B1B22")),
+            BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#343440")),
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F4F4F5")),
+            Padding = new Thickness(4)
+        };
+
+        var quickItem = new MenuItem
+        {
+            Header = $"🔍  Rà nhanh các câu nghi sai ({suspiciousCount} câu phát hiện)",
+            IsEnabled = suspiciousCount > 0,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F5D06B")),
+            FontWeight = FontWeights.SemiBold
+        };
+        quickItem.Click += async (_, _) => await RunProofreadPassAsync(onlySuspicious: true);
+        menu.Items.Add(quickItem);
+
+        var fullItem = new MenuItem
+        {
+            Header = $"✨  Rà soát & Hiệu đính toàn bộ kịch bản ({_currentProject.Segments.Count} câu)",
+            Foreground = Brushes.White
+        };
+        fullItem.Click += async (_, _) => await RunProofreadPassAsync(onlySuspicious: false);
+        menu.Items.Add(fullItem);
+
+        menu.PlacementTarget = BtnProofreadSub;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private async Task RunProofreadPassAsync(bool onlySuspicious)
+    {
+        if (_currentProject == null || _isBusy) return;
+        if (!EnsureTranslatorReadyOrFallback()) return;
+
+        PushUndoSnapshot();
+        var ct = BeginBusyTask(onlySuspicious
+            ? "Đang rà soát & sửa các câu nghi sai..."
+            : "Đang rà soát & hiệu đính toàn bộ bản dịch (Vòng 2)...");
+        try
+        {
+            SyncInputsToProject();
+            if (string.Equals(_config.GetActiveTranslatorProfile().Id, "ollama", StringComparison.OrdinalIgnoreCase))
+                await OllamaLocalManager.EnsureServerRunningAsync(CreateProgress(), ct);
+
+            var (updated, checkedCount) = await _pipeline.ProofreadTranslationAsync(
+                _currentProject,
+                onlySuspicious,
+                CreateProgress(),
+                ct);
+
+            ListSegments.Items.Refresh();
+            TimelineCtrl.LoadProject(_currentProject);
+            UpdateLiveSubtitle(TimelineCtrl.CurrentTime);
+            TxtMiniStatus.Text = updated > 0
+                ? $"•  Vòng 2 đã hiệu đính {updated}/{checkedCount} câu (Ctrl+Z để hoàn tác · bấm 'Tạo tiếng thiếu' để đọc lại câu vừa sửa)."
+                : $"•  Đã kiểm tra {checkedCount} câu — bản dịch hiện tại đã đạt chuẩn, không cần sửa thêm.";
+        }
+        catch (OperationCanceledException)
+        {
+            HandleUserCancellation("rà soát bản dịch");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi rà soát bản dịch", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            SetBusy(false);
+            RefreshAllCounters();
+        }
+    }
+
     private void AssignVoicesForProject(string defaultVoiceId, bool onlyEmptyVoice = false)
     {
         if (_currentProject == null || _currentProject.Segments.Count == 0)
@@ -1955,8 +2081,24 @@ public partial class MainWindow : Window
 
     private void CardSelectedVoice_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (!string.Equals(_config.TtsProviderType, "EdgeCli", StringComparison.OrdinalIgnoreCase))
+        {
+            if (CmbVoice.Items.Count == 0)
+                ReloadVoices();
+
+            bool willShow = CmbVoice.Visibility != Visibility.Visible;
+            CmbVoice.Visibility = willShow ? Visibility.Visible : Visibility.Collapsed;
+            if (willShow)
+            {
+                CmbVoice.Focus();
+                CmbVoice.IsDropDownOpen = true;
+            }
+            return;
+        }
+
         BtnOpenVoiceLibrary_Click(this, new RoutedEventArgs());
     }
+
 
     private void ReloadVoices()
     {
@@ -2032,6 +2174,15 @@ public partial class MainWindow : Window
     {
         if (TxtSelectedVoiceName == null || CmbVoice.SelectedItem == null) return;
         TxtSelectedVoiceName.Text = ExtractVoiceDisplayName(CmbVoice.SelectedItem);
+
+        if (IsLoaded && _currentProject != null &&
+            CmbVoice.SelectedValue is string voiceId &&
+            !string.IsNullOrWhiteSpace(voiceId))
+        {
+            _currentProject.DefaultVoice = voiceId;
+            _workspaceService.SaveProject(_currentProject);
+        }
+
         CmbVoice.Visibility = Visibility.Collapsed;
     }
 
@@ -4717,14 +4868,16 @@ public partial class MainWindow : Window
 
         var favSet = new HashSet<string>(_config.FavoriteVoiceIds ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
         string targetLang = GetSelectedTargetLang();
-        var allVoices = AiProviderFactory.CreateTtsProvider(_config).GetAvailableVoices();
+        bool isVieNeu = string.Equals(_config.TtsProviderType, "VieNeuSidecar", StringComparison.OrdinalIgnoreCase);
+        bool isEdge = string.Equals(_config.TtsProviderType, "EdgeCli", StringComparison.OrdinalIgnoreCase);
 
-        // Lọc gọn danh sách menu chuột phải: ưu tiên Giọng đang chọn + Yêu thích ⭐ + Giọng khớp ngôn ngữ đích (tối đa 18 dòng)
+        var allVoices = AiProviderFactory.CreateTtsProvider(_config, _workspaceService.AppDataRoot).GetAvailableVoices();
+        // VieNeu có 25 giọng -> hiện đủ hết; Edge 416 giọng -> lọc gọn 18 giọng ưu tiên
         var voices = allVoices
             .OrderByDescending(v => string.Equals(v.Id, seg.VoiceId, StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(v => favSet.Contains(v.Id))
-            .ThenByDescending(v => v.Id.StartsWith($"{targetLang}-", StringComparison.OrdinalIgnoreCase))
-            .Take(18)
+            .ThenByDescending(v => isEdge && v.Id.StartsWith($"{targetLang}-", StringComparison.OrdinalIgnoreCase))
+            .Take(isVieNeu ? 30 : 18)
             .ToList();
 
         var menu = new ContextMenu
@@ -4737,8 +4890,10 @@ public partial class MainWindow : Window
 
         var openLibItem = new MenuItem
         {
-            Header = $"🌐  Mở Kho 370+ Giọng Đa Quốc Gia & Giọng Clone cho Câu #{seg.Id}...",
-            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#67E8F9")),
+            Header = isVieNeu
+                ? $"🎙  Mở Thư viện 25 Giọng VieNeu-TTS v3 Offline cho Câu #{seg.Id}..."
+                : $"🌐  Mở Kho 370+ Giọng Đa Quốc Gia & Giọng Clone cho Câu #{seg.Id}...",
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(isVieNeu ? "#F5D06B" : "#67E8F9")),
             FontWeight = FontWeights.SemiBold
         };
         openLibItem.Click += (_, _) =>
@@ -6319,57 +6474,134 @@ public partial class MainWindow : Window
         ApplyFilterToList();
     }
 
+        private void BtnToggleShowOriginal_Click(object sender, RoutedEventArgs e)
+    {
+        if (ListSegments == null) return;
+        bool showOrig = BtnToggleShowOriginal?.IsChecked == true;
+        ListSegments.Tag = showOrig ? "ShowOrig" : "HideOrig";
+        TxtMiniStatus.Text = showOrig
+            ? "•  Đang hiện dòng ngoại ngữ gốc trong danh sách phụ đề"
+            : "•  Đã ẩn dòng ngoại ngữ gốc cho gọn kịch bản";
+    }
+
     private void RightTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
-        bool showSub = TabBtnSubtitles.IsChecked == true;
-        PanelRightSubtitles.Visibility = showSub ? Visibility.Visible : Visibility.Collapsed;
-        PanelRightStyle.Visibility = showSub ? Visibility.Collapsed : Visibility.Visible;
-        if (!showSub)
-        {
-            if (_selectedOverlay != null)
-                SubTabBtnOverlayProps.IsChecked = true;
-            else if (_selectedVideoClip != null && ListSegments.SelectedItem == null && SubTabBtnSubtitleStyle.IsChecked == true)
-                SubTabBtnClipProps.IsChecked = true;
+        if (!IsLoaded || _syncingRightTab) return;
 
-            RefreshActivePropertySubTab();
+        bool showSubList = TabBtnSubtitles?.IsChecked == true;
+        bool showCaptionStyle = TabBtnCaptionStyle?.IsChecked == true;
+        bool showInspector = TabBtnStyle?.IsChecked == true;
+
+        PanelRightSubtitles.Visibility = showSubList ? Visibility.Visible : Visibility.Collapsed;
+        PanelRightStyle.Visibility = showSubList ? Visibility.Collapsed : Visibility.Visible;
+
+        if (PanelInspectorContextBar != null)
+            PanelInspectorContextBar.Visibility = showInspector ? Visibility.Visible : Visibility.Collapsed;
+
+        if (showSubList) return;
+
+        _syncingRightTab = true;
+        try
+        {
+            if (showCaptionStyle)
+            {
+                if (SubTabBtnSubtitleStyle != null)
+                    SubTabBtnSubtitleStyle.IsChecked = true;
+            }
+            else if (showInspector)
+            {
+                // Tự động hiển thị đúng Inspector theo đối tượng đang chọn trên Timeline/Video
+                if (_selectedOverlay != null)
+                {
+                    SubTabBtnOverlayProps.IsChecked = true;
+                }
+                else if (_selectedVideoClip != null)
+                {
+                    SubTabBtnClipProps.IsChecked = true;
+                }
+                else if (SubTabBtnClipProps.IsChecked != true &&
+                         SubTabBtnOverlayProps.IsChecked != true &&
+                         SubTabBtnColorGrade.IsChecked != true)
+                {
+                    SubTabBtnClipProps.IsChecked = true;
+                }
+            }
         }
+        finally
+        {
+            _syncingRightTab = false;
+        }
+
+        RefreshActivePropertySubTab();
     }
 
     private void RightPropertySubTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || _syncingRightTab) return;
         RefreshActivePropertySubTab();
     }
 
     private void OpenOrSyncPropertySubTab(string subTab, bool forceOpenStyleTab = false)
     {
         if (!IsLoaded) return;
-        if (forceOpenStyleTab)
-        {
-            TabBtnStyle.IsChecked = true;
-            PanelRightSubtitles.Visibility = Visibility.Collapsed;
-            PanelRightStyle.Visibility = Visibility.Visible;
-        }
 
-        if (TabBtnStyle.IsChecked != true)
+        // Nhánh Kiểu chữ phụ đề nay thuộc Tab 2 (TabBtnCaptionStyle)
+        if (string.Equals(subTab, "Subtitle", StringComparison.OrdinalIgnoreCase))
+        {
+            if (forceOpenStyleTab && TabBtnCaptionStyle != null)
+            {
+                _syncingRightTab = true;
+                TabBtnCaptionStyle.IsChecked = true;
+                PanelRightSubtitles.Visibility = Visibility.Collapsed;
+                PanelRightStyle.Visibility = Visibility.Visible;
+                if (PanelInspectorContextBar != null)
+                    PanelInspectorContextBar.Visibility = Visibility.Collapsed;
+                if (SubTabBtnSubtitleStyle != null)
+                    SubTabBtnSubtitleStyle.IsChecked = true;
+                _syncingRightTab = false;
+                RefreshActivePropertySubTab();
+            }
+            else if (TabBtnCaptionStyle?.IsChecked == true)
+            {
+                SyncStyleSlidersFromModel();
+            }
             return;
-
-        switch (subTab)
-        {
-            case "Clip":
-                if (SubTabBtnClipProps != null) SubTabBtnClipProps.IsChecked = true;
-                break;
-            case "Overlay":
-                if (SubTabBtnOverlayProps != null) SubTabBtnOverlayProps.IsChecked = true;
-                break;
-            case "Color":
-                if (SubTabBtnColorGrade != null) SubTabBtnColorGrade.IsChecked = true;
-                break;
-            default:
-                if (SubTabBtnSubtitleStyle != null) SubTabBtnSubtitleStyle.IsChecked = true;
-                break;
         }
+
+        // Các nhánh Clip / Overlay / Color thuộc Tab 3 (TabBtnStyle)
+        _syncingRightTab = true;
+        try
+        {
+            if (forceOpenStyleTab)
+            {
+                TabBtnStyle.IsChecked = true;
+                PanelRightSubtitles.Visibility = Visibility.Collapsed;
+                PanelRightStyle.Visibility = Visibility.Visible;
+                if (PanelInspectorContextBar != null)
+                    PanelInspectorContextBar.Visibility = Visibility.Visible;
+            }
+
+            if (TabBtnStyle.IsChecked != true)
+                return;
+
+            switch (subTab)
+            {
+                case "Clip":
+                    SubTabBtnClipProps.IsChecked = true;
+                    break;
+                case "Overlay":
+                    SubTabBtnOverlayProps.IsChecked = true;
+                    break;
+                case "Color":
+                    SubTabBtnColorGrade.IsChecked = true;
+                    break;
+            }
+        }
+        finally
+        {
+            _syncingRightTab = false;
+        }
+
         RefreshActivePropertySubTab();
     }
 
@@ -6383,10 +6615,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool showSubStyle = SubTabBtnSubtitleStyle.IsChecked == true;
-        bool showClip = SubTabBtnClipProps.IsChecked == true;
-        bool showOverlay = SubTabBtnOverlayProps.IsChecked == true;
-        bool showColor = SubTabBtnColorGrade.IsChecked == true;
+        bool isCaptionTab = TabBtnCaptionStyle?.IsChecked == true;
+        bool showSubStyle = isCaptionTab;
+        bool showClip = !isCaptionTab && SubTabBtnClipProps.IsChecked == true;
+        bool showOverlay = !isCaptionTab && SubTabBtnOverlayProps.IsChecked == true;
+        bool showColor = !isCaptionTab && SubTabBtnColorGrade.IsChecked == true;
+
+        // Dự phòng: nếu ở Tab Thuộc tính mà chưa chọn nhánh con nào thì mặc định hiện Đoạn Clip
+        if (!isCaptionTab && !showClip && !showOverlay && !showColor)
+        {
+            showClip = true;
+            _syncingRightTab = true;
+            SubTabBtnClipProps.IsChecked = true;
+            _syncingRightTab = false;
+        }
 
         PanelSubtitleStyleSection.Visibility = showSubStyle ? Visibility.Visible : Visibility.Collapsed;
         PanelClipPropsSection.Visibility = showClip ? Visibility.Visible : Visibility.Collapsed;

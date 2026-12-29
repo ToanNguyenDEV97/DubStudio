@@ -125,7 +125,10 @@ public class SegmentItem : ObservableObject
         set
         {
             if (SetProperty(ref _speedRatio, value))
+            {
                 OnPropertyChanged(nameof(DurationDisplay));
+                OnPropertyChanged(nameof(StatusTooltip));
+            }
         }
     }
 
@@ -135,7 +138,14 @@ public class SegmentItem : ObservableObject
     public string Status
     {
         get => _status;
-        set => SetProperty(ref _status, value);
+        set
+        {
+            if (SetProperty(ref _status, value))
+            {
+                OnPropertyChanged(nameof(StatusDotHex));
+                OnPropertyChanged(nameof(StatusTooltip));
+            }
+        }
     }
 
     [JsonIgnore]
@@ -173,6 +183,24 @@ public class SegmentItem : ObservableObject
             return $"👤 {spkLabel}{genderSym} · {voiceShort}";
         }
     }
+    [JsonIgnore]
+    public string StatusDotHex => (Status ?? string.Empty).ToLowerInvariant() switch
+    {
+        "ready" => "#22C55E",      // Xanh lá: đủ dịch + giọng
+        "translated" => "#38BDF8", // Xanh dương: đã dịch, chưa tạo giọng
+        "overflow" => "#EF4444",   // Đỏ: tràn khung thời lượng
+        _ => "#71717A"             // Xám: chưa dịch
+    };
+
+    [JsonIgnore]
+    public string StatusTooltip => (Status ?? string.Empty).ToLowerInvariant() switch
+    {
+        "ready" => "Sẵn sàng (đã có giọng đọc)",
+        "translated" => "Đã dịch · chưa tạo giọng",
+        "overflow" => $"Tràn khung thời lượng ({SpeedRatio:0.00}x)",
+        _ => "Chưa dịch"
+    };
+
 
     public static string FormatFriendlySpeakerName(string? rawSpeaker)
     {

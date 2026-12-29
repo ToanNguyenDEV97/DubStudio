@@ -1637,6 +1637,14 @@
                                                   Click="BtnToggleReplaceBar_Click">
                                         <TextBlock Text="⇄" FontSize="12" FontWeight="Bold"/>
                                     </ToggleButton>
+                                    <Button x:Name="BtnProofreadSub"
+                                            Style="{StaticResource GhostIconButton}"
+                                            Width="26" Height="26"
+                                            ToolTip="Rà soát &amp; Hiệu đính bản dịch bằng AI (Vòng 2)"
+                                            Margin="0,0,2,0"
+                                            Click="BtnProofreadSub_Click">
+                                        <Path Data="{StaticResource IconSparkles}" Stroke="#E5B84B" StrokeThickness="1.5" Width="12.5" Height="12.5" Stretch="Uniform"/>
+                                    </Button>
                                     <Button x:Name="BtnSubFileMenu"
                                             Style="{StaticResource GhostIconButton}"
                                             Width="26" Height="26"
@@ -1880,7 +1888,7 @@
 
                         <!-- Thanh sửa lỗi tự động ẩn hoàn toàn khi mọi câu đã hoàn tất (= 0 lỗi) -->
                         <StackPanel x:Name="PanelSubtitleRepairFooter" Grid.Row="3" Visibility="Collapsed" Margin="0,7,0,0">
-                            <UniformGrid Columns="2" Margin="0,0,0,5">
+                            <UniformGrid x:Name="RowRepairMissingButtons" Columns="2" Margin="0,0,0,5">
                                 <Button x:Name="BtnTranslateMissing" Visibility="Collapsed" Background="#1D1D25" BorderBrush="#2E2E3B" Padding="8,6" Margin="0,0,3,0" Click="BtnTranslateMissing_Click">
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                         <TextBlock Text="Dịch thiếu " FontSize="11" Foreground="#D4D4DC"/>
@@ -1919,12 +1927,12 @@
                     <ScrollViewer x:Name="PanelRightStyle" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden">
                         <StackPanel Margin="0,0,1,0">
                             <!-- Giữ nút ẩn tương thích SubTabBtnSubtitleStyle -->
-                            <RadioButton x:Name="SubTabBtnSubtitleStyle" Visibility="Collapsed" IsChecked="True" Checked="RightPropertySubTab_Changed"/>
+                            <RadioButton Checked="RightPropertySubTab_Changed" GroupName="RightPropSubTab" IsChecked="True" Visibility="Collapsed" x:Name="SubTabBtnSubtitleStyle"/>
 
                             <!-- Chỉ hiện khi ở Tab 3 (Thuộc tính): 3 nhánh gọn không trùng chữ Phụ đề -->
                             <Border x:Name="PanelInspectorContextBar" Visibility="Collapsed" Background="#18181E" BorderBrush="#24242E" BorderThickness="1" CornerRadius="6" Padding="2.5" Margin="0,0,0,10">
                                 <UniformGrid Columns="3">
-                                    <RadioButton x:Name="SubTabBtnClipProps" Cursor="Hand" Checked="RightPropertySubTab_Changed">
+                                    <RadioButton Checked="RightPropertySubTab_Changed" Cursor="Hand" GroupName="RightPropSubTab" x:Name="SubTabBtnClipProps">
                                         <RadioButton.Template>
                                             <ControlTemplate TargetType="RadioButton">
                                                 <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="4,4.5">
@@ -1943,7 +1951,7 @@
                                         </RadioButton.Template>
                                     </RadioButton>
 
-                                    <RadioButton x:Name="SubTabBtnOverlayProps" Cursor="Hand" Checked="RightPropertySubTab_Changed">
+                                    <RadioButton Checked="RightPropertySubTab_Changed" Cursor="Hand" GroupName="RightPropSubTab" x:Name="SubTabBtnOverlayProps">
                                         <RadioButton.Template>
                                             <ControlTemplate TargetType="RadioButton">
                                                 <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="4,4.5">
@@ -1962,7 +1970,7 @@
                                         </RadioButton.Template>
                                     </RadioButton>
 
-                                    <RadioButton x:Name="SubTabBtnColorGrade" Cursor="Hand" Checked="RightPropertySubTab_Changed">
+                                    <RadioButton Checked="RightPropertySubTab_Changed" Cursor="Hand" GroupName="RightPropSubTab" x:Name="SubTabBtnColorGrade">
                                         <RadioButton.Template>
                                             <ControlTemplate TargetType="RadioButton">
                                                 <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="4,4.5">

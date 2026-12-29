@@ -1,13 +1,70 @@
 <Window x:Class="DubStudio.App.Views.VoiceLibraryWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Kho 370+ Giọng Đa Quốc Gia &amp; Thư Viện Giọng Clone — DubStudio"
-        Width="820" Height="640"
+        Title="Thư Viện Giọng Đọc — DubStudio"
+        Width="840" Height="640"
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResize"
         MinWidth="740" MinHeight="540"
-        Background="#121216"
+        Background="#0E0E11"
         Foreground="#F4F4F5">
+    <Window.Resources>
+        <Style x:Key="VoiceLibTabRadio" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="#8E8E9B"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="8,7">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#E4E4EC"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#272215"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#634F20"/>
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="1"/>
+                                <Setter Property="Foreground" Value="#F5D06B"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="VoiceRowItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,0,5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd"
+                                Background="#1A1A21"
+                                BorderBrush="#262630"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="10,7">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#424252"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#252014"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#E5B84B"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <Grid Margin="18,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -17,92 +74,186 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,11">
-            <TextBlock Text="🌐 Kho 370+ Giọng Thuyết Minh Đa Quốc Gia &amp; Thư Viện Giọng Clone Của Kênh"
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="Thư Viện Giọng Thuyết Minh"
                        FontSize="15.5"
                        FontWeight="Bold"
                        Foreground="#F4F4F5"/>
-            <TextBlock Text="Hỗ trợ 28 ngôn ngữ làm kênh Review Phim &amp; Global Reup miễn phí 0đ, ghim giọng yêu thích ⭐, cấu hình nhanh OpenAI TTS và quản lý Giọng Clone riêng."
+            <TextBlock Text="Chọn 25 giọng VieNeu-TTS v3 chạy Offline ổn định tuyệt đối, kho 370+ giọng Edge đa quốc gia hoặc Giọng Clone riêng."
                        FontSize="11.2"
                        Foreground="#8E8E9B"
-                       Margin="0,3,0,0"
+                       Margin="0,2,0,0"
                        TextWrapping="Wrap"/>
         </StackPanel>
 
-        <!-- Thanh chuyển Tab: Tab 1 (Kho 370+ Giọng) | Tab 2 (Giọng Clone & Cloud TTS) -->
+        <!-- Thanh 3 Tab: VieNeu-TTS v3 Offline | Kho 370+ Edge Online | Giọng Clone & Cloud -->
         <Border Grid.Row="1"
-                Background="#18181F"
-                BorderBrush="#2A2A35"
-                BorderThickness="1"
+                Background="#16161A"
                 CornerRadius="8"
                 Padding="4"
                 Margin="0,0,0,12">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
+            <UniformGrid Columns="3">
+                <RadioButton x:Name="TabVieNeuVoices"
+                             GroupName="VoiceLibNav"
+                             Style="{StaticResource VoiceLibTabRadio}"
+                             Checked="VoiceTab_Changed">
+                    <TextBlock Text="🎙 VieNeu-TTS v3 Offline (25 giọng)" FontSize="11.8" FontWeight="SemiBold"/>
+                </RadioButton>
 
                 <RadioButton x:Name="TabVoicesCatalog"
-                             Grid.Column="0"
+                             GroupName="VoiceLibNav"
                              IsChecked="True"
-                             Cursor="Hand"
+                             Style="{StaticResource VoiceLibTabRadio}"
                              Checked="VoiceTab_Changed">
-                    <RadioButton.Template>
-                        <ControlTemplate TargetType="RadioButton">
-                            <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="10,7">
-                                <TextBlock x:Name="TxtTab1"
-                                           Text="🌐 Kho 370+ Giọng Neural Đa Quốc Gia (28 Ngôn ngữ · Miễn phí)"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           HorizontalAlignment="Center"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="#272215"/>
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#5C491F"/>
-                                    <Setter TargetName="Bd" Property="BorderThickness" Value="1"/>
-                                    <Setter Property="Foreground" Value="#F5D06B"/>
-                                </Trigger>
-                                <Trigger Property="IsChecked" Value="False">
-                                    <Setter Property="Foreground" Value="#9A9AA8"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </RadioButton.Template>
+                    <TextBlock Text="🌐 Kho 370+ Giọng Edge Online" FontSize="11.8" FontWeight="SemiBold"/>
                 </RadioButton>
 
                 <RadioButton x:Name="TabClonedVoices"
-                             Grid.Column="1"
-                             Cursor="Hand"
+                             GroupName="VoiceLibNav"
+                             Style="{StaticResource VoiceLibTabRadio}"
                              Checked="VoiceTab_Changed">
-                    <RadioButton.Template>
-                        <ControlTemplate TargetType="RadioButton">
-                            <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="10,7">
-                                <TextBlock Text="🧬 Giọng Clone Của Kênh &amp; Preset OpenAI Cloud TTS"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           HorizontalAlignment="Center"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="#17242A"/>
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#2A5E73"/>
-                                    <Setter TargetName="Bd" Property="BorderThickness" Value="1"/>
-                                    <Setter Property="Foreground" Value="#67E8F9"/>
-                                </Trigger>
-                                <Trigger Property="IsChecked" Value="False">
-                                    <Setter Property="Foreground" Value="#9A9AA8"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </RadioButton.Template>
+                    <TextBlock Text="🧬 Giọng Clone &amp; Cloud TTS" FontSize="11.8" FontWeight="SemiBold"/>
                 </RadioButton>
-            </Grid>
+            </UniformGrid>
         </Border>
 
         <!-- =============================================================== -->
-        <!-- PANEL TAB 1: KHO 370+ GIỌNG ĐA QUỐC GIA                          -->
+        <!-- PANEL TAB 1: 25 GIỌNG VIENEU-TTS V3 OFFLINE (ỔN ĐỊNH 100%)       -->
+        <!-- =============================================================== -->
+        <Grid x:Name="PanelVieNeuTab" Grid.Row="2" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Thanh trạng thái VieNeu-TTS v3 -->
+            <Border Grid.Row="0"
+                    Background="#16161A"
+                    CornerRadius="8"
+                    Padding="11,8"
+                    Margin="0,0,0,10">
+                <DockPanel>
+                    <Border DockPanel.Dock="Right" Background="#1F1F26" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtVieNeuProfileBadge" Text="v3turbo-fp32 · 48 kHz" FontSize="10.8" FontWeight="SemiBold" Foreground="#E5B84B"/>
+                    </Border>
+                    <TextBlock x:Name="TxtVieNeuBannerStatus"
+                               Text="Đang kiểm tra trạng thái VieNeu-TTS v3..."
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Foreground="#4ADE80"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,10,0"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Thanh lọc 3 chiều cho VieNeu: Tìm kiếm | Vùng miền / Yêu thích | Giới tính -->
+            <Grid Grid.Row="1" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.4*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="1.1*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="130"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="TxtSearchVieNeu"
+                         Grid.Column="0"
+                         Padding="9,6"
+                         FontSize="12"
+                         ToolTip="Tìm theo tên giọng (Phạm Tuyên, Đoan Trang, Bình, Ngọc...) hoặc vùng miền"
+                         TextChanged="VieNeuFilter_Changed"/>
+
+                <ComboBox x:Name="CmbVieNeuRegionFilter"
+                          Grid.Column="2"
+                          SelectionChanged="VieNeuFilter_Changed">
+                    <ComboBoxItem Tag="All" Content="Tất cả vùng miền" IsSelected="True"/>
+                    <ComboBoxItem Tag="Favorites" Content="⭐ Đã ghim yêu thích"/>
+                    <ComboBoxItem Tag="Miền Bắc" Content="Miền Bắc"/>
+                    <ComboBoxItem Tag="Miền Trung" Content="Miền Trung"/>
+                    <ComboBoxItem Tag="Miền Nam" Content="Miền Nam"/>
+                </ComboBox>
+
+                <ComboBox x:Name="CmbVieNeuGenderFilter"
+                          Grid.Column="4"
+                          SelectionChanged="VieNeuFilter_Changed">
+                    <ComboBoxItem Tag="All" Content="Mọi giới tính" IsSelected="True"/>
+                    <ComboBoxItem Tag="Male" Content="♂ Giọng Nam"/>
+                    <ComboBoxItem Tag="Female" Content="♀ Giọng Nữ"/>
+                </ComboBox>
+            </Grid>
+
+            <!-- Danh sách 25 giọng VieNeu-TTS v3 -->
+            <ListBox x:Name="ListVieNeuVoices"
+                     Grid.Row="2"
+                     Background="#141418"
+                     BorderBrush="#22222C"
+                     BorderThickness="1"
+                     Padding="6"
+                     ItemContainerStyle="{StaticResource VoiceRowItemStyle}"
+                     MouseDoubleClick="ListVieNeuVoices_MouseDoubleClick">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Left"
+                                    Content="{Binding StarIcon}"
+                                    Width="30"
+                                    Height="28"
+                                    Padding="0"
+                                    Margin="0,0,9,0"
+                                    FontSize="13"
+                                    Foreground="{Binding StarColor}"
+                                    Background="#15151B"
+                                    ToolTip="Ghim / bỏ ghim giọng yêu thích lên đầu"
+                                    Click="BtnToggleFavoriteVieNeu_Click"/>
+
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="#23232D"
+                                        CornerRadius="4"
+                                        Padding="7,2"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding RegionTag}"
+                                               FontSize="10.2"
+                                               FontWeight="SemiBold"
+                                               Foreground="#86EFAC"/>
+                                </Border>
+
+                                <Button Content="▶ Nghe mẫu"
+                                        Padding="10,4"
+                                        FontSize="11"
+                                        Margin="0,0,6,0"
+                                        Background="#221D12"
+                                        Foreground="#F5D06B"
+                                        Click="BtnPreviewVieNeuVoice_Click"/>
+
+                                <Button Content="✓ Chọn"
+                                        Padding="10,4"
+                                        FontSize="11"
+                                        FontWeight="SemiBold"
+                                        Click="BtnQuickPickVieNeuVoice_Click"/>
+                            </StackPanel>
+
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DisplayName}"
+                                           FontSize="12.2"
+                                           FontWeight="SemiBold"
+                                           Foreground="#F4F4F5"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding SubInfo}"
+                                           FontSize="10.5"
+                                           Foreground="#8E8E9B"
+                                           Margin="0,1,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+
+        <!-- =============================================================== -->
+        <!-- PANEL TAB 2: KHO 370+ GIỌNG ĐA QUỐC GIA (EDGE ONLINE)            -->
         <!-- =============================================================== -->
         <Grid x:Name="PanelCatalogTab" Grid.Row="2">
             <Grid.RowDefinitions>
@@ -110,7 +261,6 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- Thanh lọc 4 chiều: Tìm kiếm | Quốc gia/Yêu thích | Giới tính | Sắc thái -->
             <Grid Grid.Row="0" Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.25*"/>
@@ -126,7 +276,7 @@
                          Grid.Column="0"
                          Padding="9,6"
                          FontSize="12"
-                         ToolTip="Tìm theo tên diễn viên (Nam Minh, Hoài My, Andrew, Niwat...), quốc gia hoặc sắc thái"
+                         ToolTip="Tìm theo tên diễn viên, quốc gia hoặc sắc thái"
                          TextChanged="VoiceFilter_Changed"/>
 
                 <ComboBox x:Name="CmbCountryFilter"
@@ -154,52 +304,19 @@
                 </ComboBox>
             </Grid>
 
-            <!-- Danh sách giọng có Virtualization mượt mà -->
             <ListBox x:Name="ListCatalogVoices"
                      Grid.Row="1"
-                     Background="#16161B"
-                     BorderBrush="#262630"
+                     Background="#141418"
+                     BorderBrush="#22222C"
                      BorderThickness="1"
                      Padding="6"
+                     ItemContainerStyle="{StaticResource VoiceRowItemStyle}"
                      VirtualizingPanel.IsVirtualizing="True"
                      VirtualizingPanel.VirtualizationMode="Recycling"
                      MouseDoubleClick="ListCatalogVoices_MouseDoubleClick">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Padding" Value="0"/>
-                        <Setter Property="Margin" Value="0,0,0,5"/>
-                        <Setter Property="Background" Value="Transparent"/>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="Bd"
-                                            Background="#1C1C23"
-                                            BorderBrush="#2A2A35"
-                                            BorderThickness="1"
-                                            CornerRadius="7"
-                                            Padding="10,7">
-                                        <ContentPresenter/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#4A4A5A"/>
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#262114"/>
-                                            <Setter TargetName="Bd" Property="BorderBrush" Value="#E5B84B"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <DockPanel>
-                            <!-- Nút Ghim Yêu thích ⭐ -->
                             <Button DockPanel.Dock="Left"
                                     Content="{Binding StarIcon}"
                                     Width="30"
@@ -209,11 +326,9 @@
                                     FontSize="13"
                                     Foreground="{Binding StarColor}"
                                     Background="#15151B"
-                                    BorderBrush="#2D2D39"
                                     ToolTip="Ghim / bỏ ghim giọng yêu thích lên đầu danh sách"
                                     Click="BtnToggleFavoriteVoice_Click"/>
 
-                            <!-- Nút Nghe mẫu & Chọn nhanh -->
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border Background="#23232D"
                                         CornerRadius="4"
@@ -231,7 +346,6 @@
                                         FontSize="11"
                                         Margin="0,0,6,0"
                                         Background="#221D12"
-                                        BorderBrush="#59461C"
                                         Foreground="#F5D06B"
                                         Click="BtnPreviewCatalogVoice_Click"/>
 
@@ -260,7 +374,7 @@
         </Grid>
 
         <!-- =============================================================== -->
-        <!-- PANEL TAB 2: THƯ VIỆN GIỌNG CLONE KÊNH & PRESET CLOUD TTS        -->
+        <!-- PANEL TAB 3: THƯ VIỆN GIỌNG CLONE KÊNH & PRESET CLOUD TTS        -->
         <!-- =============================================================== -->
         <Grid x:Name="PanelClonedTab" Grid.Row="2" Visibility="Collapsed">
             <Grid.RowDefinitions>
@@ -269,33 +383,29 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- Preset nhanh Cloud TTS -->
-            <Border Grid.Row="0"
-                    Background="#181820"
-                    BorderBrush="#2A2A36"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="11,9"
-                    Margin="0,0,0,10">
+            <!-- Động cơ TTS đang dùng + Nút chuyển nhanh -->
+            <Border Grid.Row="0" Background="#16161A" CornerRadius="8" Padding="11,9" Margin="0,0,0,10">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="⚡ Kích hoạt OpenAI Audio TTS (Alloy / Onyx / Nova)"
+                        <Button Content="🎙 Dùng VieNeu v3 Offline"
                                 Padding="10,5"
                                 FontSize="11"
                                 Margin="0,0,6,0"
-                                Background="#17242A"
-                                BorderBrush="#2A5E73"
-                                Foreground="#67E8F9"
+                                Click="BtnSwitchToVieNeu_Click"/>
+                        <Button Content="⚡ OpenAI Cloud TTS"
+                                Padding="10,5"
+                                FontSize="11"
+                                Margin="0,0,6,0"
                                 Click="BtnPresetOpenAiTts_Click"/>
-                        <Button Content="↺ Dùng Kho 370+ Giọng Miễn phí"
+                        <Button Content="🌐 Edge Miễn phí"
                                 Padding="10,5"
                                 FontSize="11"
                                 Click="BtnSwitchBackEdgeFree_Click"/>
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="☁ CHẾ ĐỘ ĐỘNG CƠ GIỌNG ĐỌC HIỆN TẠI" FontSize="10" FontWeight="Bold" Foreground="#A1A1AA"/>
+                        <TextBlock Text="NGUỒN GIỌNG HIỆN TẠI" FontSize="10" FontWeight="Bold" Foreground="#8E8E9B"/>
                         <TextBlock x:Name="TxtActiveTtsEngineInfo"
-                                   Text="Edge Neural TTS (Miễn phí · 376 giọng)"
+                                   Text="VieNeu-TTS v3 Offline"
                                    FontSize="12"
                                    FontWeight="SemiBold"
                                    Foreground="#F5D06B"
@@ -305,19 +415,13 @@
                 </DockPanel>
             </Border>
 
-            <!-- Form tạo Hồ sơ Giọng Clone mới (Chọn file hoặc Thu Mic 8s) -->
-            <Border Grid.Row="1"
-                    Background="#18181F"
-                    BorderBrush="#2B3A42"
-                    BorderThickness="1"
-                    CornerRadius="9"
-                    Padding="12,10"
-                    Margin="0,0,0,10">
+            <!-- Form tạo Hồ sơ Giọng Clone mới -->
+            <Border Grid.Row="1" Background="#16161A" CornerRadius="8" Padding="12,10" Margin="0,0,0,10">
                 <StackPanel>
-                    <TextBlock Text="➕ THÊM HỒ SƠ GIỌNG CLONE ĐỘC QUYỀN CỦA KÊNH (TỪ FILE MẪU HOẶC THU MIC 8 GIÂY)"
+                    <TextBlock Text="THÊM HỒ SƠ GIỌNG CLONE (TỪ FILE MẪU HOẶC THU MIC 8S)"
                                FontSize="10.5"
                                FontWeight="Bold"
-                               Foreground="#67E8F9"
+                               Foreground="#8E8E9B"
                                Margin="0,0,0,8"/>
 
                     <Grid Margin="0,0,0,7">
@@ -329,11 +433,7 @@
                             <ColumnDefinition Width="1.3*"/>
                         </Grid.ColumnDefinitions>
 
-                        <TextBox x:Name="TxtCloneName"
-                                 Grid.Column="0"
-                                 Padding="8,5"
-                                 FontSize="12"
-                                 Text="Giọng Chủ Kênh Review"/>
+                        <TextBox x:Name="TxtCloneName" Grid.Column="0" Padding="8,5" FontSize="12" Text="Giọng Chủ Kênh Review"/>
 
                         <ComboBox x:Name="CmbCloneGender" Grid.Column="2">
                             <ComboBoxItem Tag="Male" Content="♂ Nam" IsSelected="True"/>
@@ -347,7 +447,6 @@
                         </ComboBox>
                     </Grid>
 
-                    <!-- Hàng chọn mẫu âm thanh hoặc thu Mic 8s -->
                     <Grid Margin="0,0,0,7">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -365,24 +464,18 @@
                                  Foreground="#D4D4D8"
                                  Text="Chưa chọn tệp âm thanh mẫu (.wav / .mp3 dài 6–10 giây)..."/>
 
-                        <Button Grid.Column="2"
-                                Content="📁 Chọn file mẫu..."
-                                Padding="10,5"
-                                FontSize="11"
-                                Click="BtnBrowseCloneSample_Click"/>
+                        <Button Grid.Column="2" Content="Chọn file..." Padding="10,5" FontSize="11" Click="BtnBrowseCloneSample_Click"/>
 
                         <Button Grid.Column="4"
-                                Content="🎙 Thu mẫu 8s bằng Mic"
+                                Content="🎙 Thu Mic 8s"
                                 Padding="11,5"
                                 FontSize="11"
                                 FontWeight="SemiBold"
-                                Background="#3B1619"
-                                BorderBrush="#991B1B"
+                                Background="#33181C"
                                 Foreground="#FCA5A5"
                                 Click="BtnRecordCloneSampleMic_Click"/>
                     </Grid>
 
-                    <!-- Nội dung lời thoại mẫu + Nút Lưu Hồ sơ -->
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -394,14 +487,13 @@
                                  Grid.Column="0"
                                  Padding="8,5"
                                  FontSize="11.5"
-                                 ToolTip="Nhập đúng lời thoại được nói trong tệp âm thanh mẫu (giúp AI căn nhịp &amp; âm sắc chuẩn hơn)"
+                                 ToolTip="Nhập đúng lời thoại trong tệp âm thanh mẫu để bám phát âm chuẩn hơn"
                                  Text="Nhập lời thoại của đoạn âm thanh mẫu (khuyên dùng)..."/>
 
                         <Button Grid.Column="2"
-                                Content="➕ Lưu vào Thư viện Clone"
+                                Content="➕ Lưu Clone"
                                 Padding="13,5"
                                 FontSize="11.5"
-                                FontWeight="SemiBold"
                                 Style="{StaticResource GoldPillButton}"
                                 Click="BtnSaveCloneProfile_Click"/>
                     </Grid>
@@ -411,55 +503,18 @@
             <!-- Danh sách Hồ sơ Giọng Clone đã lưu -->
             <ListBox x:Name="ListSavedClones"
                      Grid.Row="2"
-                     Background="#16161B"
-                     BorderBrush="#262630"
+                     Background="#141418"
+                     BorderBrush="#22222C"
                      BorderThickness="1"
-                     Padding="6">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Padding" Value="0"/>
-                        <Setter Property="Margin" Value="0,0,0,5"/>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <Border Background="#1C1C23"
-                                            BorderBrush="#2A2A35"
-                                            BorderThickness="1"
-                                            CornerRadius="7"
-                                            Padding="10,8">
-                                        <ContentPresenter/>
-                                    </Border>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-
+                     Padding="6"
+                     ItemContainerStyle="{StaticResource VoiceRowItemStyle}">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="▶ Nghe mẫu gốc"
-                                        Padding="9,4"
-                                        FontSize="11"
-                                        Margin="0,0,6,0"
-                                        Click="BtnPreviewCloneSample_Click"/>
-                                <Button Content="✓ Kích hoạt Giọng Clone này"
-                                        Padding="11,4"
-                                        FontSize="11"
-                                        FontWeight="SemiBold"
-                                        Margin="0,0,6,0"
-                                        Background="#17242A"
-                                        BorderBrush="#2A5E73"
-                                        Foreground="#67E8F9"
-                                        Click="BtnActivateCloneProfile_Click"/>
-                                <Button Content="🗑"
-                                        Padding="8,4"
-                                        FontSize="11"
-                                        Foreground="#FCA5A5"
-                                        ToolTip="Xóa hồ sơ giọng clone này"
-                                        Click="BtnDeleteCloneProfile_Click"/>
+                                <Button Content="▶ Nghe mẫu" Padding="9,4" FontSize="11" Margin="0,0,6,0" Click="BtnPreviewCloneSample_Click"/>
+                                <Button Content="✓ Kích hoạt" Padding="11,4" FontSize="11" FontWeight="SemiBold" Margin="0,0,6,0" Click="BtnActivateCloneProfile_Click"/>
+                                <Button Content="🗑" Padding="8,4" FontSize="11" Foreground="#FCA5A5" ToolTip="Xóa hồ sơ giọng clone này" Click="BtnDeleteCloneProfile_Click"/>
                             </StackPanel>
 
                             <StackPanel VerticalAlignment="Center">
@@ -476,21 +531,17 @@
         <DockPanel Grid.Row="3" Margin="0,12,0,0">
             <TextBlock x:Name="TxtFooterStatus"
                        DockPanel.Dock="Left"
-                       Text="•  Mẹo: Nhấn đúp vào một giọng bất kỳ hoặc bấm '✓ Chọn' để áp dụng ngay cho dự án."
+                       Text="Nhấn đúp vào giọng bất kỳ hoặc bấm '✓ Chọn' để áp dụng."
                        FontSize="11.2"
-                       Foreground="#A1A1AA"
+                       Foreground="#8E8E9B"
                        VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis"
                        Margin="0,0,12,0"/>
 
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
-                <Button Content="Đóng"
-                        Width="84"
-                        Height="34"
-                        Margin="0,0,8,0"
-                        Click="BtnCancel_Click"/>
+                <Button Content="Đóng" Width="84" Height="34" Margin="0,0,8,0" Click="BtnCancel_Click"/>
                 <Button x:Name="BtnConfirmVoice"
-                        Content="✓ Chọn giọng đang đánh dấu"
+                        Content="✓ Chọn giọng này"
                         Height="34"
                         Padding="16,0"
                         Style="{StaticResource GoldPillButton}"

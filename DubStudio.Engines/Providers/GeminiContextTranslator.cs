@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DubStudio.Core.Interfaces;
@@ -10,7 +11,17 @@ namespace DubStudio.Engines.Providers;
 public class GeminiContextTranslator : IContextTranslator
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
+    private static readonly JsonSerializerOptions RawUtf8Json = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
 
+    private static readonly JsonSerializerOptions FlexibleReadJson = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString
+    };
     private readonly List<string> _apiKeys;
     private readonly List<string> _models;
     private readonly HashSet<string> _disabledModels = new(StringComparer.OrdinalIgnoreCase);
@@ -21,43 +32,6 @@ public class GeminiContextTranslator : IContextTranslator
     private int _activeModelIndex;
 
     public string ProviderName => $"Gemini API ({_models[_activeModelIndex]})";
-
-    private static string BuildSystemInstruction(LanguageSpeechSpec spec, string? contextNote = null)
-    {
-        bool isRecapMode = !string.IsNullOrWhiteSpace(contextNote) &&
-                           (contextNote.Contains("[CHẾ ĐỘ KỂ CHUYỆN REVIEW]", StringComparison.OrdinalIgnoreCase) ||
-                            contextNote.Contains("tóm tắt ngôi thứ 3", StringComparison.OrdinalIgnoreCase));
-
-        string styleRule = isRecapMode
-            ? "1. CHẾ ĐỘ KỂ CHUYỆN REVIEW PHIM NGÔI THỨ 3: Không dịch sát thoại xưng 'tôi - bạn' rời rạc; hãy biên tập và dẫn chuyện lại diễn biến ở ngôi thứ 3 cuốn hút, liền mạch như kênh Review phim triệu view (dùng tên nhân vật hoặc 'chàng trai', 'cô gái', 'hắn'...), kết nối mượt mà từ câu trước sang câu sau."
-            : "1. Dựa vào hình ảnh khung hình video (nếu có), Hồ sơ phim, mã người nói (speaker) và ghi chú ngữ cảnh để xác định đúng tông giọng, giới tính, vai vế và giữ nhất quán đại từ xưng hô từ đầu đến cuối.";
-
-        string noResidualCjkRule = ResidualForeignScriptDetector.TargetUsesCjkScript(spec.Code)
-            ? ""
-            : " TUYỆT ĐỐI KHÔNG để sót bất kỳ chữ Hán / Nhật / Hàn nào chưa dịch trong kết quả; mọi tên riêng phải phiên âm chuẩn sang chữ cái của ngôn ngữ đích.";
-
-        return $"""
-        Bạn là biên dịch viên và biên tập kịch bản lồng tiếng phim chuyên nghiệp sang {spec.DisplayNameVi}.
-        Nguyên tắc bắt buộc:
-        {styleRule}
-        2. Mỗi câu có giới hạn độ dài mục tiêu (target_units tính bằng {spec.UnitNameVi}) dựa trên thời lượng slot và khoảng lặng kế tiếp (gap_after_sec). Khi gap_after_sec = 0 (thoại dồn dập), bắt buộc viết thật gọn không vượt target_units; khi có khoảng lặng rộng, diễn đạt tự nhiên như văn nói thực tế.
-        3. Tối ưu văn bản cho AI đọc giọng (TTS): không dùng dấu ngoặc kép, không dùng dấu gạch ngang giữa câu, không ghi chú thích trong ngoặc đơn; viết rõ chữ số hoặc ký hiệu ngắn gọn để đọc mượt.{noResidualCjkRule}
-        4. Nếu xác định được giới tính nhân vật nói câu đó, điền trường gender là "M" (Nam) hoặc "F" (Nữ).
-        5. BẮT BUỘC giữ chính xác và trả về ĐẦY ĐỦ mọi id của từng câu theo JSON schema, không bỏ sót id nào.
-        """;
-    }
-
-    private static string BuildProfileInstruction(LanguageSpeechSpec spec) =>
-        $"""
-        Bạn là trợ lý phân tích bối cảnh video phục vụ biên dịch lồng tiếng {spec.DisplayNameVi}.
-        Dựa vào các khung hình mẫu và ghi chú của người dùng, hãy viết một bản HỒ SƠ PHIM thật ngắn gọn (tối đa 180 từ) gồm 4 gạch đầu dòng:
-        - Bối cảnh & thể loại video.
-        - Nhân vật xuất hiện (ước lượng giới tính Nam/Nữ, độ tuổi, vai vế).
-        - Quy tắc xưng hô & thuật ngữ {spec.DisplayNameVi} thống nhất xuyên suốt.
-        - Tông giọng lồng tiếng phù hợp (hài hước, trang trọng, đời thường, kịch tính...).
-        Chỉ trả về nội dung hồ sơ, không mở đầu hay kết luận dài dòng.
-        """;
-
     private static string BuildShortenInstruction(LanguageSpeechSpec spec) =>
         $"""
         Bạn là biên tập viên rút gọn kịch bản lồng tiếng {spec.DisplayNameVi}.
@@ -130,12 +104,16 @@ public class GeminiContextTranslator : IContextTranslator
 
         var models = new List<string>();
         using var doc = JsonDocument.Parse(respText);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            return models;
 
         if (doc.RootElement.TryGetProperty("models", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in arr.EnumerateArray())
             {
-                if (!item.TryGetProperty("name", out var nameProp)) continue;
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (!item.TryGetProperty("name", out var nameProp) || nameProp.ValueKind != JsonValueKind.String) continue;
+
                 var cleanName = NormalizeModelName(nameProp.GetString());
                 if (!cleanName.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -146,7 +124,8 @@ public class GeminiContextTranslator : IContextTranslator
                 {
                     foreach (var m in methods.EnumerateArray())
                     {
-                        if (string.Equals(m.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase))
+                        if (m.ValueKind == JsonValueKind.String &&
+                            string.Equals(m.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase))
                         {
                             supportsGenerate = true;
                             break;
@@ -159,13 +138,13 @@ public class GeminiContextTranslator : IContextTranslator
             }
         }
 
+
         return models
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(m => m.Contains("flash", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(m => m, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
-
     public async Task<Dictionary<int, string>> TranslateSegmentsAsync(
         IReadOnlyList<SegmentItem> segments,
         IReadOnlyList<string> keyframePaths,
@@ -211,6 +190,7 @@ public class GeminiContextTranslator : IContextTranslator
 
         var speakerMemory = new Dictionary<string, (string Gender, string SampleTranslated)>(StringComparer.OrdinalIgnoreCase);
         int totalBatches = (int)Math.Ceiling(segments.Count / (double)batchSize);
+        bool disallowCjk = !ResidualForeignScriptDetector.TargetUsesCjkScript(langSpec.Code);
 
         for (int startIdx = 0, batchNo = 1; startIdx < segments.Count; startIdx += batchSize, batchNo++)
         {
@@ -223,12 +203,16 @@ public class GeminiContextTranslator : IContextTranslator
                 var prevSlice = segments.Skip(Math.Max(0, startIdx - lookBehind)).Take(Math.Min(lookBehind, startIdx));
                 foreach (var p in prevSlice)
                 {
+                    string prevTranslated = resultMap.TryGetValue(p.Id, out var tr)
+                        ? tr
+                        : (p.TranslatedText ?? string.Empty);
+
                     prevContext.Add(new
                     {
                         id = p.Id,
                         speaker = string.IsNullOrWhiteSpace(p.Speaker) ? null : p.Speaker,
                         original = p.OriginalText,
-                        translated = resultMap.GetValueOrDefault(p.Id, "")
+                        translated = prevTranslated
                     });
                 }
             }
@@ -259,26 +243,25 @@ public class GeminiContextTranslator : IContextTranslator
                         duration_sec = s.SlotDuration,
                         gap_after_sec = budget.GapAfterSec,
                         target_units = budget.TargetUnits,
-                        target_syllables = budget.TargetUnits,
                         original_text = s.OriginalText
                     };
                 }).ToList();
 
             var speakerNotes = speakerMemory.Count > 0
                 ? $"\nBảng nhân vật đã xác lập ở các lô trước (giữ nhất quán xưng hô 100%): " +
-                  $"{JsonSerializer.Serialize(speakerMemory.Select(kv => new { speaker = kv.Key, gender = kv.Value.Gender, sample = kv.Value.SampleTranslated }))}\n"
+                  $"{JsonSerializer.Serialize(speakerMemory.Select(kv => new { speaker = kv.Key, gender = kv.Value.Gender, sample = kv.Value.SampleTranslated }), RawUtf8Json)}\n"
                 : string.Empty;
 
             var upcomingSection = upcomingPreview.Count > 0
-                ? $"\nCác câu gốc sắp tới ngay sau lô này (upcoming_preview — chỉ để hiểu trọn mạch câu bị vắt dòng, KHÔNG dịch các id này):\n{JsonSerializer.Serialize(upcomingPreview)}\n"
+                ? $"\nCác câu gốc sắp tới ngay sau lô này (upcoming_preview — chỉ để hiểu trọn mạch câu bị vắt dòng, KHÔNG dịch các id này):\n{JsonSerializer.Serialize(upcomingPreview, RawUtf8Json)}\n"
                 : string.Empty;
 
             var promptText =
                 $"Hồ sơ phim & Ghi chú ngữ cảnh:\n{contextNote}{speakerNotes}\n" +
                 $"Các câu vừa dịch trước đó (prev_context — chỉ để nối mạch ngữ cảnh, KHÔNG dịch lại):\n" +
-                $"{JsonSerializer.Serialize(prevContext)}{upcomingSection}\n" +
+                $"{JsonSerializer.Serialize(prevContext, RawUtf8Json)}{upcomingSection}\n" +
                 $"Danh sách {batch.Count} câu cần dịch sang {langSpec.DisplayNameVi} (BẮT BUỘC trả đủ đúng {batch.Count} id sau):\n" +
-                $"{JsonSerializer.Serialize(BuildPayloadForSlice(batch))}";
+                $"{JsonSerializer.Serialize(BuildPayloadForSlice(batch), RawUtf8Json)}";
 
             var parts = new List<object>(imageParts) { new { text = promptText } };
             string serializedBody = BuildGeminiJsonRequest(systemPrompt, parts, includeGenderField: true);
@@ -286,28 +269,35 @@ public class GeminiContextTranslator : IContextTranslator
             var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
                 serializedBody, batchNo, totalBatches, progress, ct);
 
+            var allowedIds = batch.Select(s => s.Id).ToHashSet();
             var batchMap = new Dictionary<int, string>();
-            ParseAndApplyGeminiItems(ExtractGeminiCandidateText(respText), segById, speakerMemory, resultMap, batchMap);
+            ParseAndApplyGeminiItems(
+                ExtractGeminiCandidateText(respText), allowedIds, segById, speakerMemory, resultMap, batchMap);
 
-            // Tự động gọi bù ngay các câu bị LLM bỏ sót trong lô 35 câu (nếu có)
-            var missingInBatch = batch
-                .Where(s => !batchMap.TryGetValue(s.Id, out var val) || string.IsNullOrWhiteSpace(val))
+            // Bắt cả câu bị bỏ sót LẪN câu còn sót chữ Hán/Nhật/Hàn hoặc chép nguyên bản gốc
+            var badOrMissingInBatch = batch
+                .Where(s =>
+                    !batchMap.TryGetValue(s.Id, out var val) ||
+                    string.IsNullOrWhiteSpace(val) ||
+                    IsSuspiciousTranslation(s.OriginalText, val, disallowCjk))
                 .ToList();
 
-            if (missingInBatch.Count > 0 && missingInBatch.Count < batch.Count)
+            if (badOrMissingInBatch.Count > 0 && badOrMissingInBatch.Count <= batch.Count)
             {
-                progress?.Report($"Phát hiện {missingInBatch.Count} câu bị sót ở lô {batchNo}/{totalBatches}, đang tự động dịch bù...");
+                progress?.Report($"Phát hiện {badOrMissingInBatch.Count} câu sót/dịch chưa sạch ở lô {batchNo}/{totalBatches}, đang dịch lại...");
                 var retryPrompt =
-                    $"Ghi chú ngữ cảnh: {contextNote}{speakerNotes}\n" +
-                    $"Hãy dịch bổ sung chính xác {missingInBatch.Count} câu bị sót sau sang {langSpec.DisplayNameVi} (bắt buộc trả đủ mọi id):\n" +
-                    $"{JsonSerializer.Serialize(BuildPayloadForSlice(missingInBatch))}";
+                    $"Hồ sơ phim & ngữ cảnh:\n{contextNote}{speakerNotes}\n" +
+                    $"Các câu sau bị sót hoặc còn lẫn chữ ngoại ngữ chưa dịch. Hãy dịch lại thật chuẩn xác sang {langSpec.DisplayNameVi}, KHÔNG để sót chữ ngoại ngữ, trả đủ mọi id:\n" +
+                    $"{JsonSerializer.Serialize(BuildPayloadForSlice(badOrMissingInBatch), RawUtf8Json)}";
 
                 try
                 {
+                    var retryAllowed = badOrMissingInBatch.Select(s => s.Id).ToHashSet();
                     string retryBody = BuildGeminiJsonRequest(systemPrompt, new object[] { new { text = retryPrompt } }, includeGenderField: true);
                     var (retryResp, _) = await PostWithRotationAndFallbackAsync(
                         retryBody, batchNo, totalBatches, progress, ct);
-                    ParseAndApplyGeminiItems(ExtractGeminiCandidateText(retryResp), segById, speakerMemory, resultMap, batchMap);
+                    ParseAndApplyGeminiItems(
+                        ExtractGeminiCandidateText(retryResp), retryAllowed, segById, speakerMemory, resultMap, batchMap);
                 }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
@@ -379,36 +369,108 @@ public class GeminiContextTranslator : IContextTranslator
             }
         };
 
-        return JsonSerializer.Serialize(requestBody);
+        return JsonSerializer.Serialize(requestBody, RawUtf8Json);
+    }
+    private static bool HasResidualCjk(string text)
+    {
+        foreach (char ch in text)
+        {
+            if ((ch >= '\u4E00' && ch <= '\u9FFF') || // Chữ Hán (CJK)
+                (ch >= '\u3040' && ch <= '\u30FF') || // Tiếng Nhật (Hiragana / Katakana)
+                (ch >= '\uAC00' && ch <= '\uD7AF'))   // Tiếng Hàn (Hangul)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsSuspiciousTranslation(string original, string translated, bool disallowCjk)
+    {
+        if (string.IsNullOrWhiteSpace(translated)) return true;
+        if (disallowCjk && HasResidualCjk(translated)) return true;
+
+        string o = (original ?? string.Empty).Trim();
+        string t = translated.Trim();
+        if (o.Length >= 8 && string.Equals(o, t, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static string ExtractJsonObject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var trimmed = raw.Trim();
+        int firstBrace = trimmed.IndexOf('{');
+        int lastBrace = trimmed.LastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace)
+            return trimmed[firstBrace..(lastBrace + 1)];
+        return trimmed;
     }
 
     private static string? ExtractGeminiCandidateText(string respText)
     {
-        using var doc = JsonDocument.Parse(respText);
-        return doc.RootElement
-            .GetProperty("candidates")[0]
-            .GetProperty("content")
-            .GetProperty("parts")[0]
-            .GetProperty("text")
-            .GetString();
+        if (string.IsNullOrWhiteSpace(respText)) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(respText);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            if (!doc.RootElement.TryGetProperty("candidates", out var cands) ||
+                cands.ValueKind != JsonValueKind.Array ||
+                cands.GetArrayLength() == 0)
+                return null;
+
+            var first = cands[0];
+            if (first.ValueKind != JsonValueKind.Object ||
+                !first.TryGetProperty("content", out var content) ||
+                content.ValueKind != JsonValueKind.Object ||
+                !content.TryGetProperty("parts", out var parts) ||
+                parts.ValueKind != JsonValueKind.Array ||
+                parts.GetArrayLength() == 0)
+                return null;
+
+            foreach (var part in parts.EnumerateArray())
+            {
+                if (part.ValueKind == JsonValueKind.Object &&
+                    part.TryGetProperty("text", out var txt) &&
+                    txt.ValueKind == JsonValueKind.String)
+                {
+                    var s = txt.GetString();
+                    if (!string.IsNullOrWhiteSpace(s))
+                        return s;
+                }
+            }
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void ParseAndApplyGeminiItems(
         string? jsonOut,
+        HashSet<int> allowedIds,
         IReadOnlyDictionary<int, SegmentItem> segById,
         Dictionary<string, (string Gender, string SampleTranslated)> speakerMemory,
         Dictionary<int, string> resultMap,
         Dictionary<int, string> batchMap)
     {
-        if (string.IsNullOrWhiteSpace(jsonOut)) return;
+        var cleanJson = ExtractJsonObject(jsonOut);
+        if (string.IsNullOrWhiteSpace(cleanJson)) return;
 
         BatchResponse? parsed;
-        try { parsed = JsonSerializer.Deserialize<BatchResponse>(jsonOut); }
+        try { parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson, FlexibleReadJson); }
         catch { return; }
 
         if (parsed?.Items == null) return;
         foreach (var item in parsed.Items)
         {
+            if (!allowedIds.Contains(item.Id)) continue;
+
             var cleanText = (item.TranslatedText ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(cleanText)) continue;
 
@@ -646,7 +708,7 @@ public class GeminiContextTranslator : IContextTranslator
 
         progress?.Report("Pha 1/2: AI đang đọc kịch bản toàn tập để lập Hồ sơ cốt truyện & khóa cứng xưng hô nhân vật...");
         var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
-            JsonSerializer.Serialize(requestBody), 1, 1, progress, ct);
+            JsonSerializer.Serialize(requestBody, RawUtf8Json), 1, 1, progress, ct);
 
         var profile = ExtractGeminiCandidateText(respText)?.Trim() ?? string.Empty;
         progress?.Report($"Đã lập xong Hồ sơ cốt truyện & xưng hô ({usedModel}).");
@@ -673,6 +735,7 @@ public class GeminiContextTranslator : IContextTranslator
         for (int startIdx = 0, batchNo = 1; startIdx < overflowSegments.Count; startIdx += batchSize, batchNo++)
         {
             var batch = overflowSegments.Skip(startIdx).Take(batchSize).ToList();
+                        var allowedIds = batch.Select(s => s.Id).ToHashSet();
             var payload = batch.Select(s =>
             {
                 int targetU = TranslationBudgetHelper.ComputeShortenTargetUnits(s, langSpec);
@@ -683,7 +746,6 @@ public class GeminiContextTranslator : IContextTranslator
                     slot_duration_sec = Math.Round(s.SlotDuration, 2),
                     current_tts_sec = Math.Round(s.TtsDuration, 2),
                     target_units = targetU,
-                    target_syllables = targetU,
                     original_text = s.OriginalText,
                     current_translated = s.TranslatedText
                 };
@@ -692,7 +754,7 @@ public class GeminiContextTranslator : IContextTranslator
             var promptText =
                 $"Hồ sơ phim & ngữ cảnh:\n{contextNote}\n\n" +
                 $"Danh sách các câu bị tràn thời lượng cần rút gọn ({langSpec.DisplayNameVi}):\n" +
-                $"{JsonSerializer.Serialize(payload)}";
+                $"{JsonSerializer.Serialize(payload, RawUtf8Json)}";
 
             string serializedBody = BuildGeminiJsonRequest(shortenPrompt, new object[] { new { text = promptText } }, includeGenderField: false);
 
@@ -700,19 +762,110 @@ public class GeminiContextTranslator : IContextTranslator
             var (respText, _) = await PostWithRotationAndFallbackAsync(
                 serializedBody, batchNo, totalBatches, progress, ct);
 
-            var jsonOut = ExtractGeminiCandidateText(respText);
-            if (!string.IsNullOrWhiteSpace(jsonOut))
+            var cleanJson = ExtractJsonObject(ExtractGeminiCandidateText(respText));
+            if (!string.IsNullOrWhiteSpace(cleanJson))
             {
-                var parsed = JsonSerializer.Deserialize<BatchResponse>(jsonOut);
-                if (parsed?.Items != null)
+                try
                 {
-                    foreach (var item in parsed.Items)
+                    var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson, FlexibleReadJson);
+                    if (parsed?.Items != null)
                     {
-                        var clean = item.TranslatedText.Trim();
-                        if (!string.IsNullOrWhiteSpace(clean))
-                            resultMap[item.Id] = clean;
+                        foreach (var item in parsed.Items)
+                        {
+                            if (!allowedIds.Contains(item.Id)) continue;
+                            var clean = (item.TranslatedText ?? string.Empty).Trim();
+                            if (!string.IsNullOrWhiteSpace(clean))
+                                resultMap[item.Id] = clean;
+                        }
                     }
                 }
+                catch { }
+            }
+            if (batchNo < totalBatches)
+                await Task.Delay(800, ct);
+        }
+
+        return resultMap;
+    }
+        public async Task<Dictionary<int, string>> ProofreadSegmentsAsync(
+        IReadOnlyList<SegmentItem> allSegments,
+        IReadOnlyList<SegmentItem> targetSegments,
+        string contextNote,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null,
+        string targetLang = "vi")
+    {
+        var resultMap = new Dictionary<int, string>();
+        if (_apiKeys.Count == 0 || targetSegments.Count == 0) return resultMap;
+
+        var langSpec = TranslationBudgetHelper.GetLanguageSpec(targetLang);
+        string genreHint = StoryBibleHelper.DetectGenreHint(allSegments, contextNote);
+        string sysPrompt = StoryBibleHelper.BuildProofreadSystemPrompt(langSpec, contextNote, genreHint);
+
+        var indexById = new Dictionary<int, int>(allSegments.Count);
+        for (int i = 0; i < allSegments.Count; i++)
+            indexById[allSegments[i].Id] = i;
+
+        const int batchSize = 25;
+        int totalBatches = (int)Math.Ceiling(targetSegments.Count / (double)batchSize);
+
+        for (int startIdx = 0, batchNo = 1; startIdx < targetSegments.Count; startIdx += batchSize, batchNo++)
+        {
+            var batch = targetSegments.Skip(startIdx).Take(batchSize).ToList();
+            var allowedIds = batch.Select(s => s.Id).ToHashSet();
+
+            var payload = batch.Select(s =>
+            {
+                int globalIdx = indexById.GetValueOrDefault(s.Id, 0);
+                var budget = TranslationBudgetHelper.ComputeLookAheadBudget(allSegments, globalIdx, langSpec);
+                return new
+                {
+                    id = s.Id,
+                    speaker = string.IsNullOrWhiteSpace(s.Speaker) ? null : s.Speaker,
+                    target_units = budget.TargetUnits,
+                    original_text = s.OriginalText,
+                    current_translated = s.TranslatedText
+                };
+            }).ToList();
+
+            var promptText =
+                $"Hồ sơ phim & Quy tắc xưng hô:\n{contextNote}\n\n" +
+                $"Hãy rà soát và hiệu đính {batch.Count} câu sau (chỉ sửa câu sai nghĩa/cứng/lệch xưng hô, giữ nguyên câu đã tốt):\n" +
+                $"{JsonSerializer.Serialize(payload, RawUtf8Json)}";
+
+            string serializedBody = BuildGeminiJsonRequest(sysPrompt, new object[] { new { text = promptText } }, includeGenderField: false);
+
+            progress?.Report($"Đang rà soát & hiệu đính lô {batchNo}/{totalBatches}...");
+            var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
+                serializedBody, batchNo, totalBatches, progress, ct);
+
+            var cleanJson = ExtractJsonObject(ExtractGeminiCandidateText(respText));
+            var batchMap = new Dictionary<int, string>();
+            if (!string.IsNullOrWhiteSpace(cleanJson))
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson, FlexibleReadJson);
+                    if (parsed?.Items != null)
+                    {
+                        foreach (var item in parsed.Items)
+                        {
+                            if (!allowedIds.Contains(item.Id)) continue;
+                            var clean = (item.TranslatedText ?? string.Empty).Trim();
+                            if (string.IsNullOrWhiteSpace(clean)) continue;
+                            resultMap[item.Id] = clean;
+                            batchMap[item.Id] = clean;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (batchMap.Count > 0)
+            {
+                onBatchCompleted?.Invoke(batchMap);
+                progress?.Report($"Đã rà soát lô {batchNo}/{totalBatches} ({batchMap.Count}/{batch.Count} câu · {usedModel}).");
             }
 
             if (batchNo < totalBatches)

@@ -5,12 +5,24 @@ using System.Text.Json.Serialization;
 using DubStudio.Core.Interfaces;
 using DubStudio.Core.Models;
 using DubStudio.Core.Services;
+using System.Text.Encodings.Web;
 
 namespace DubStudio.Engines.Providers;
 
 public class OpenAiCompatibleTranslator : IContextTranslator
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
+    private static readonly JsonSerializerOptions RawUtf8Json = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private static readonly JsonSerializerOptions FlexibleReadJson = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString
+    };
 
     private readonly string _baseUrl;
     private readonly List<string> _apiKeys;
@@ -24,44 +36,6 @@ public class OpenAiCompatibleTranslator : IContextTranslator
 
     public string ProviderName => $"OpenAI-Compatible ({_models[_activeModelIndex]})";
     public bool IsLocalOllamaEndpoint => _baseUrl.Contains("11434", StringComparison.OrdinalIgnoreCase);
-
-    private static string BuildSystemInstruction(LanguageSpeechSpec spec, string? contextNote = null)
-    {
-        bool isRecapMode = !string.IsNullOrWhiteSpace(contextNote) &&
-                           (contextNote.Contains("[CHẾ ĐỘ KỂ CHUYỆN REVIEW]", StringComparison.OrdinalIgnoreCase) ||
-                            contextNote.Contains("tóm tắt ngôi thứ 3", StringComparison.OrdinalIgnoreCase));
-
-        string styleRule = isRecapMode
-            ? "1. CHẾ ĐỘ KỂ CHUYỆN REVIEW PHIM NGÔI THỨ 3: Không dịch sát thoại xưng 'tôi - bạn' rời rạc; hãy biên tập và dẫn chuyện lại diễn biến ở ngôi thứ 3 cuốn hút, liền mạch như kênh Review phim triệu view (dùng tên nhân vật hoặc 'chàng trai', 'cô gái', 'hắn'...), kết nối mượt mà từ câu trước sang câu sau."
-            : "1. Dựa vào hình ảnh khung hình video (nếu có), Hồ sơ phim, mã người nói (speaker) và ghi chú ngữ cảnh để xác định đúng tông giọng, giới tính, vai vế và giữ nhất quán đại từ xưng hô từ đầu đến cuối.";
-
-        string noResidualCjkRule = ResidualForeignScriptDetector.TargetUsesCjkScript(spec.Code)
-            ? ""
-            : " TUYỆT ĐỐI KHÔNG để sót bất kỳ chữ Hán / Nhật / Hàn nào chưa dịch trong kết quả; mọi tên riêng phải phiên âm chuẩn sang chữ cái của ngôn ngữ đích.";
-
-        return $"""
-        Bạn là biên dịch viên và biên tập kịch bản lồng tiếng phim chuyên nghiệp sang {spec.DisplayNameVi}.
-        Nguyên tắc bắt buộc:
-        {styleRule}
-        2. Mỗi câu có giới hạn độ dài mục tiêu (target_units tính bằng {spec.UnitNameVi}) dựa trên thời lượng slot và khoảng lặng kế tiếp (gap_after_sec). Khi gap_after_sec = 0 (thoại dồn dập), bắt buộc viết thật gọn không vượt target_units; khi có khoảng lặng rộng, diễn đạt tự nhiên như văn nói thực tế.
-        3. Tối ưu văn bản cho AI đọc giọng (TTS): không dùng dấu ngoặc kép, không dùng dấu gạch ngang giữa câu, không ghi chú thích trong ngoặc đơn; viết rõ chữ số hoặc ký hiệu ngắn gọn để đọc mượt.{noResidualCjkRule}
-        4. Nếu xác định được giới tính nhân vật nói câu đó từ khung hình hoặc ngữ cảnh xưng hô, trả thêm trường "gender": "M" (Nam) hoặc "F" (Nữ).
-        5. BẮT BUỘC trả về đầy đủ MỌI id trong danh sách đầu vào, không bỏ sót bất kỳ id nào. Chỉ trả về duy nhất một JSON object hợp lệ đúng cấu trúc sau, không kèm lời giải thích hay markdown:
-        {"{"}"items":[{"{"}"id":1,"translated_text":"Nội dung dịch","gender":"M"{"}"}]{"}"}
-        """;
-    }
-
-    private static string BuildProfileInstruction(LanguageSpeechSpec spec) =>
-        $"""
-        Bạn là trợ lý phân tích bối cảnh video phục vụ biên dịch lồng tiếng {spec.DisplayNameVi}.
-        Dựa vào các khung hình mẫu và ghi chú của người dùng, hãy viết một bản HỒ SƠ PHIM ngắn gọn (tối đa 180 từ) gồm 4 gạch đầu dòng:
-        - Bối cảnh & thể loại video.
-        - Nhân vật xuất hiện (giới tính Nam/Nữ, độ tuổi, vai vế).
-        - Quy tắc xưng hô & thuật ngữ {spec.DisplayNameVi} thống nhất xuyên suốt.
-        - Tông giọng lồng tiếng phù hợp.
-        Chỉ trả về nội dung hồ sơ.
-        """;
-
     private static string BuildShortenInstruction(LanguageSpeechSpec spec) =>
         $"""
         Bạn là biên tập viên rút gọn kịch bản lồng tiếng {spec.DisplayNameVi}.
@@ -130,14 +104,20 @@ public class OpenAiCompatibleTranslator : IContextTranslator
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"Không tải được danh sách model ({(int)resp.StatusCode}):\n{respText}");
 
+                // ĐOẠN MỚI:
         var models = new List<string>();
         using var doc = JsonDocument.Parse(respText);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            return models;
 
         if (doc.RootElement.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in dataArr.EnumerateArray())
             {
-                if (item.TryGetProperty("id", out var idProp))
+                if (item.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                if (item.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
                 {
                     var id = idProp.GetString();
                     if (!string.IsNullOrWhiteSpace(id))
@@ -145,13 +125,11 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 }
             }
         }
-
         return models
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(m => m, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
-
     public async Task<Dictionary<int, string>> TranslateSegmentsAsync(
         IReadOnlyList<SegmentItem> segments,
         IReadOnlyList<string> keyframePaths,
@@ -180,20 +158,22 @@ public class OpenAiCompatibleTranslator : IContextTranslator
             }
         }
 
-        const int batchSize = 25;
-        const int lookBehind = 5;
-        const int lookAhead = 4;
+        // 1. Tự co lô nhỏ hơn cho Ollama cục bộ để không tràn ngữ cảnh & giữ chặt Hồ sơ phim
+        int batchSize = IsLocalOllamaEndpoint ? 10 : 25;
+        int lookBehind = IsLocalOllamaEndpoint ? 3 : 5;
+        int lookAhead = IsLocalOllamaEndpoint ? 2 : 4;
+
         var resultMap = new Dictionary<int, string>();
         var segById = segments.ToDictionary(s => s.Id);
         var indexById = new Dictionary<int, int>(segments.Count);
         for (int idx = 0; idx < segments.Count; idx++)
             indexById[segments[idx].Id] = idx;
 
-        // Bộ nhớ xưng hô cuốn chiếu theo từng mã người nói xuyên suốt nhiều lô
         var speakerMemory = new Dictionary<string, (string Gender, string SampleTranslated)>(StringComparer.OrdinalIgnoreCase);
 
         int totalBatches = (int)Math.Ceiling(segments.Count / (double)batchSize);
         var endpoint = $"{_baseUrl}/chat/completions";
+        bool disallowCjk = !ResidualForeignScriptDetector.TargetUsesCjkScript(langSpec.Code);
 
         for (int startIdx = 0, batchNo = 1; startIdx < segments.Count; startIdx += batchSize, batchNo++)
         {
@@ -206,12 +186,17 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 var prevSlice = segments.Skip(Math.Max(0, startIdx - lookBehind)).Take(Math.Min(lookBehind, startIdx));
                 foreach (var p in prevSlice)
                 {
+                    // 2. Dự phòng lấy p.TranslatedText có sẵn khi chạy nút "Dịch thiếu"
+                    string prevTranslated = resultMap.TryGetValue(p.Id, out var tr)
+                        ? tr
+                        : (p.TranslatedText ?? string.Empty);
+
                     prevContext.Add(new
                     {
                         id = p.Id,
                         speaker = string.IsNullOrWhiteSpace(p.Speaker) ? null : p.Speaker,
                         original = p.OriginalText,
-                        translated = resultMap.GetValueOrDefault(p.Id, "")
+                        translated = prevTranslated
                     });
                 }
             }
@@ -230,6 +215,7 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 }
             }
 
+            // 3. Gọn payload: bỏ trường trùng target_syllables, giữ target_units
             object BuildPayloadForSlice(IReadOnlyList<SegmentItem> slice) =>
                 slice.Select(s =>
                 {
@@ -242,26 +228,26 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                         duration_sec = s.SlotDuration,
                         gap_after_sec = budget.GapAfterSec,
                         target_units = budget.TargetUnits,
-                        target_syllables = budget.TargetUnits,
                         original_text = s.OriginalText
                     };
                 }).ToList();
 
+            // 4. Toàn bộ JsonSerializer.Serialize đều truyền RawUtf8Json để gửi thẳng tiếng Trung/Việt không bị \uXXXX
             var speakerNotes = speakerMemory.Count > 0
                 ? $"\nBảng nhân vật đã xác lập ở các lô trước (giữ nhất quán xưng hô 100%): " +
-                  $"{JsonSerializer.Serialize(speakerMemory.Select(kv => new { speaker = kv.Key, gender = kv.Value.Gender, sample = kv.Value.SampleTranslated }))}\n"
+                  $"{JsonSerializer.Serialize(speakerMemory.Select(kv => new { speaker = kv.Key, gender = kv.Value.Gender, sample = kv.Value.SampleTranslated }), RawUtf8Json)}\n"
                 : string.Empty;
 
             var upcomingSection = upcomingPreview.Count > 0
-                ? $"\nCác câu gốc sắp tới ngay sau lô này (upcoming_preview — chỉ để hiểu trọn mạch câu bị vắt dòng, KHÔNG dịch các id này):\n{JsonSerializer.Serialize(upcomingPreview)}\n"
+                ? $"\nCác câu gốc sắp tới ngay sau lô này (upcoming_preview — chỉ để hiểu trọn mạch câu bị vắt dòng, KHÔNG dịch các id này):\n{JsonSerializer.Serialize(upcomingPreview, RawUtf8Json)}\n"
                 : string.Empty;
 
             var promptText =
                 $"Hồ sơ phim & Ghi chú ngữ cảnh:\n{contextNote}{speakerNotes}\n" +
                 $"Các câu vừa dịch trước đó (prev_context — chỉ để nối mạch ngữ cảnh, KHÔNG dịch lại):\n" +
-                $"{JsonSerializer.Serialize(prevContext)}{upcomingSection}\n" +
+                $"{JsonSerializer.Serialize(prevContext, RawUtf8Json)}{upcomingSection}\n" +
                 $"Danh sách {batch.Count} câu cần dịch sang {langSpec.DisplayNameVi} (BẮT BUỘC trả đủ đúng {batch.Count} id sau):\n" +
-                $"{JsonSerializer.Serialize(BuildPayloadForSlice(batch))}";
+                $"{JsonSerializer.Serialize(BuildPayloadForSlice(batch), RawUtf8Json)}";
 
             object userContent = imageParts.Count > 0
                 ? new List<object>(imageParts) { new { type = "text", text = promptText } }
@@ -270,31 +256,39 @@ public class OpenAiCompatibleTranslator : IContextTranslator
             var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
                 endpoint, userContent, batchNo, totalBatches, progress, ct, systemPrompt, forceJson: true);
 
+            // 5. Khóa allowedIds để chặn AI dịch nhầm ID trong prev_context / upcoming_preview
+            var allowedIds = batch.Select(s => s.Id).ToHashSet();
             var batchMap = new Dictionary<int, string>();
-            ParseAndApplyTranslatedItems(ExtractResponseContent(respText), segById, speakerMemory, resultMap, batchMap);
+            ParseAndApplyTranslatedItems(
+                ExtractResponseContent(respText), allowedIds, segById, speakerMemory, resultMap, batchMap);
 
-            // Tự động gọi bù ngay các câu bị LLM bỏ sót trong lô 35 câu (nếu có)
-            var missingInBatch = batch
-                .Where(s => !batchMap.TryGetValue(s.Id, out var val) || string.IsNullOrWhiteSpace(val))
+            // 6. Tự phát hiện và dịch lại cả câu bị bỏ sót LẪN câu còn lẫn chữ Hán/Nhật/Hàn hoặc chép nguyên gốc
+            var badOrMissingInBatch = batch
+                .Where(s =>
+                    !batchMap.TryGetValue(s.Id, out var val) ||
+                    string.IsNullOrWhiteSpace(val) ||
+                    IsSuspiciousTranslation(s.OriginalText, val, disallowCjk))
                 .ToList();
 
-            if (missingInBatch.Count > 0 && missingInBatch.Count < batch.Count)
+            if (badOrMissingInBatch.Count > 0 && badOrMissingInBatch.Count <= batch.Count)
             {
-                progress?.Report($"Phát hiện {missingInBatch.Count} câu bị sót ở lô {batchNo}/{totalBatches}, đang tự động dịch bù...");
+                progress?.Report($"Phát hiện {badOrMissingInBatch.Count} câu sót/dịch chưa sạch ở lô {batchNo}/{totalBatches}, đang dịch lại...");
                 var retryPrompt =
-                    $"Ghi chú ngữ cảnh: {contextNote}{speakerNotes}\n" +
-                    $"Hãy dịch bổ sung chính xác {missingInBatch.Count} câu bị sót sau sang {langSpec.DisplayNameVi} (bắt buộc trả đủ mọi id):\n" +
-                    $"{JsonSerializer.Serialize(BuildPayloadForSlice(missingInBatch))}";
+                    $"Hồ sơ phim & ngữ cảnh:\n{contextNote}{speakerNotes}\n" +
+                    $"Các câu sau bị sót hoặc còn lẫn chữ ngoại ngữ chưa dịch. Hãy dịch lại thật chuẩn xác sang {langSpec.DisplayNameVi}, KHÔNG để sót chữ ngoại ngữ, trả đủ mọi id:\n" +
+                    $"{JsonSerializer.Serialize(BuildPayloadForSlice(badOrMissingInBatch), RawUtf8Json)}";
 
                 try
                 {
+                    var retryAllowed = badOrMissingInBatch.Select(s => s.Id).ToHashSet();
                     var (retryResp, _) = await PostWithRotationAndFallbackAsync(
                         endpoint, retryPrompt, batchNo, totalBatches, progress, ct, systemPrompt, forceJson: true);
-                    ParseAndApplyTranslatedItems(ExtractResponseContent(retryResp), segById, speakerMemory, resultMap, batchMap);
+                    ParseAndApplyTranslatedItems(
+                        ExtractResponseContent(retryResp), retryAllowed, segById, speakerMemory, resultMap, batchMap);
                 }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
-                    // Giữ nguyên các câu đã dịch thành công trong lô nếu lượt gọi bù phụ bị gián đoạn
+                    // Giữ nguyên các câu đã dịch thành công trong lô nếu lượt dịch bù bị gián đoạn
                 }
             }
 
@@ -306,25 +300,74 @@ public class OpenAiCompatibleTranslator : IContextTranslator
             }
 
             if (batchNo < totalBatches)
-                await Task.Delay(800, ct);
+                await Task.Delay(IsLocalOllamaEndpoint ? 150 : 800, ct);
         }
 
         TranslationBudgetHelper.PropagateSpeakerGenders(segments);
         return resultMap;
     }
+        private static bool HasResidualCjk(string text)
+    {
+        foreach (char ch in text)
+        {
+            if ((ch >= '\u4E00' && ch <= '\u9FFF') || // Chữ Hán (CJK)
+                (ch >= '\u3040' && ch <= '\u30FF') || // Tiếng Nhật (Hiragana / Katakana)
+                (ch >= '\uAC00' && ch <= '\uD7AF'))   // Tiếng Hàn (Hangul)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsSuspiciousTranslation(string original, string translated, bool disallowCjk)
+    {
+        if (string.IsNullOrWhiteSpace(translated)) return true;
+        if (disallowCjk && HasResidualCjk(translated)) return true;
+
+        string o = (original ?? string.Empty).Trim();
+        string t = translated.Trim();
+        // Bản dịch chép nguyên xi bản gốc dài (>= 8 ký tự)
+        if (o.Length >= 8 && string.Equals(o, t, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
 
     private static string? ExtractResponseContent(string respText)
     {
-        using var doc = JsonDocument.Parse(respText);
-        return doc.RootElement
-            .GetProperty("choices")[0]
-            .GetProperty("message")
-            .GetProperty("content")
-            .GetString();
+        if (string.IsNullOrWhiteSpace(respText)) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(respText);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            if (!doc.RootElement.TryGetProperty("choices", out var choices) ||
+                choices.ValueKind != JsonValueKind.Array ||
+                choices.GetArrayLength() == 0)
+                return null;
+
+            var first = choices[0];
+            if (first.ValueKind != JsonValueKind.Object) return null;
+
+            if (!first.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+                return null;
+
+            if (!msg.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
+                return null;
+
+            return content.GetString();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void ParseAndApplyTranslatedItems(
         string? rawContent,
+        HashSet<int> allowedIds,
         IReadOnlyDictionary<int, SegmentItem> segById,
         Dictionary<string, (string Gender, string SampleTranslated)> speakerMemory,
         Dictionary<int, string> resultMap,
@@ -334,12 +377,15 @@ public class OpenAiCompatibleTranslator : IContextTranslator
         if (string.IsNullOrWhiteSpace(cleanJson)) return;
 
         BatchResponse? parsed;
-        try { parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson); }
+        try { parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson, FlexibleReadJson); }
         catch { return; }
 
         if (parsed?.Items == null) return;
         foreach (var item in parsed.Items)
         {
+            // Chặn AI dịch nhầm ID trong prev_context / upcoming_preview làm ghi đè câu cũ
+            if (!allowedIds.Contains(item.Id)) continue;
+
             var cleanText = (item.TranslatedText ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(cleanText)) continue;
 
@@ -387,10 +433,11 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 if (_disabledModels.Contains(modelName))
                     continue;
 
+                                // ĐOẠN MỚI:
                 var bodyDict = new Dictionary<string, object>
                 {
                     ["model"] = modelName,
-                    ["temperature"] = 0.25,
+                    ["temperature"] = IsLocalOllamaEndpoint ? 0.15 : 0.25,
                     ["messages"] = new object[]
                     {
                         new { role = "system", content = systemPromptOverride },
@@ -400,7 +447,8 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 if (forceJson)
                     bodyDict["response_format"] = new { type = "json_object" };
 
-                var serialized = JsonSerializer.Serialize(bodyDict);
+                var serialized = JsonSerializer.Serialize(bodyDict, RawUtf8Json);
+
 
                 for (int kOffset = 0; kOffset < _apiKeys.Count; kOffset++)
                 {
@@ -625,12 +673,7 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                 endpoint, textPrompt, 1, 1, progress, ct, sysPrompt, forceJson: false);
         }
 
-        using var doc = JsonDocument.Parse(respText);
-        var profile = doc.RootElement
-            .GetProperty("choices")[0]
-            .GetProperty("message")
-            .GetProperty("content")
-            .GetString()?.Trim() ?? string.Empty;
+        var profile = ExtractResponseContent(respText)?.Trim() ?? string.Empty;
 
         progress?.Report($"Đã lập xong Hồ sơ cốt truyện & xưng hô ({usedModel}).");
         return profile;
@@ -667,7 +710,6 @@ public class OpenAiCompatibleTranslator : IContextTranslator
                     slot_duration_sec = Math.Round(s.SlotDuration, 2),
                     current_tts_sec = Math.Round(s.TtsDuration, 2),
                     target_units = targetU,
-                    target_syllables = targetU,
                     original_text = s.OriginalText,
                     current_translated = s.TranslatedText
                 };
@@ -676,7 +718,7 @@ public class OpenAiCompatibleTranslator : IContextTranslator
             var promptText =
                 $"Hồ sơ phim & ngữ cảnh:\n{contextNote}\n\n" +
                 $"Danh sách câu bị tràn thời lượng cần rút gọn ({langSpec.DisplayNameVi}):\n" +
-                $"{JsonSerializer.Serialize(payload)}";
+                $"{JsonSerializer.Serialize(payload, RawUtf8Json)}";
 
             progress?.Report($"Đang rút gọn câu tràn khung lô {batchNo}/{totalBatches}...");
             var (respText, _) = await PostWithRotationAndFallbackAsync(
@@ -685,20 +727,112 @@ public class OpenAiCompatibleTranslator : IContextTranslator
             var cleanJson = ExtractJsonObject(ExtractResponseContent(respText));
             if (!string.IsNullOrWhiteSpace(cleanJson))
             {
-                var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson);
-                if (parsed?.Items != null)
+                try
                 {
-                    foreach (var item in parsed.Items)
+                    var allowedIds = batch.Select(s => s.Id).ToHashSet();
+                    var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson, FlexibleReadJson);
+                    if (parsed?.Items != null)
                     {
-                        var clean = item.TranslatedText.Trim();
-                        if (!string.IsNullOrWhiteSpace(clean))
-                            resultMap[item.Id] = clean;
+                        foreach (var item in parsed.Items)
+                        {
+                            if (!allowedIds.Contains(item.Id)) continue;
+                            var clean = (item.TranslatedText ?? string.Empty).Trim();
+                            if (!string.IsNullOrWhiteSpace(clean))
+                                resultMap[item.Id] = clean;
+                        }
                     }
                 }
+                catch { }
             }
 
             if (batchNo < totalBatches)
                 await Task.Delay(800, ct);
+        }
+
+        return resultMap;
+    }
+        public async Task<Dictionary<int, string>> ProofreadSegmentsAsync(
+        IReadOnlyList<SegmentItem> allSegments,
+        IReadOnlyList<SegmentItem> targetSegments,
+        string contextNote,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        Action<IReadOnlyDictionary<int, string>>? onBatchCompleted = null,
+        string targetLang = "vi")
+    {
+        var resultMap = new Dictionary<int, string>();
+        if (targetSegments.Count == 0) return resultMap;
+
+        var langSpec = TranslationBudgetHelper.GetLanguageSpec(targetLang);
+        string genreHint = StoryBibleHelper.DetectGenreHint(allSegments, contextNote);
+        string sysPrompt = StoryBibleHelper.BuildProofreadSystemPrompt(langSpec, contextNote, genreHint);
+
+        var indexById = new Dictionary<int, int>(allSegments.Count);
+        for (int i = 0; i < allSegments.Count; i++)
+            indexById[allSegments[i].Id] = i;
+
+        int batchSize = IsLocalOllamaEndpoint ? 10 : 25;
+        int totalBatches = (int)Math.Ceiling(targetSegments.Count / (double)batchSize);
+        var endpoint = $"{_baseUrl}/chat/completions";
+
+        for (int startIdx = 0, batchNo = 1; startIdx < targetSegments.Count; startIdx += batchSize, batchNo++)
+        {
+            var batch = targetSegments.Skip(startIdx).Take(batchSize).ToList();
+            var allowedIds = batch.Select(s => s.Id).ToHashSet();
+
+            var payload = batch.Select(s =>
+            {
+                int globalIdx = indexById.GetValueOrDefault(s.Id, 0);
+                var budget = TranslationBudgetHelper.ComputeLookAheadBudget(allSegments, globalIdx, langSpec);
+                return new
+                {
+                    id = s.Id,
+                    speaker = string.IsNullOrWhiteSpace(s.Speaker) ? null : s.Speaker,
+                    target_units = budget.TargetUnits,
+                    original_text = s.OriginalText,
+                    current_translated = s.TranslatedText
+                };
+            }).ToList();
+
+            var promptText =
+                $"Hồ sơ phim & Quy tắc xưng hô:\n{contextNote}\n\n" +
+                $"Hãy rà soát và hiệu đính {batch.Count} câu sau (chỉ sửa câu sai nghĩa/cứng/lệch xưng hô, giữ nguyên câu đã tốt):\n" +
+                $"{JsonSerializer.Serialize(payload, RawUtf8Json)}";
+
+            progress?.Report($"Đang rà soát & hiệu đính lô {batchNo}/{totalBatches}...");
+            var (respText, usedModel) = await PostWithRotationAndFallbackAsync(
+                endpoint, promptText, batchNo, totalBatches, progress, ct, sysPrompt, forceJson: true);
+
+            var cleanJson = ExtractJsonObject(ExtractResponseContent(respText));
+            var batchMap = new Dictionary<int, string>();
+            if (!string.IsNullOrWhiteSpace(cleanJson))
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<BatchResponse>(cleanJson, FlexibleReadJson);
+                    if (parsed?.Items != null)
+                    {
+                        foreach (var item in parsed.Items)
+                        {
+                            if (!allowedIds.Contains(item.Id)) continue;
+                            var clean = (item.TranslatedText ?? string.Empty).Trim();
+                            if (string.IsNullOrWhiteSpace(clean)) continue;
+                            resultMap[item.Id] = clean;
+                            batchMap[item.Id] = clean;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (batchMap.Count > 0)
+            {
+                onBatchCompleted?.Invoke(batchMap);
+                progress?.Report($"Đã rà soát lô {batchNo}/{totalBatches} ({batchMap.Count}/{batch.Count} câu · {usedModel}).");
+            }
+
+            if (batchNo < totalBatches)
+                await Task.Delay(700, ct);
         }
 
         return resultMap;
